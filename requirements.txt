@@ -1,0 +1,33 @@
+--extra-index-url https://download.pytorch.org/whl/cu128
+
+# Deep Learning
+torch==2.11.0+cu128
+torchvision==0.26.0+cu128
+
+# Whole Slide Image Processing
+openslide-python==1.4.7
+openslide-bin==4.0.1.2
+opencv-python==5.1.0.95
+pillow==13.0.0
+
+# Data Processing
+numpy==2.5.4
+pandas==3.1.2
+pyarrow==26.0.1
+scipy==1.18.1
+
+# Machine Learning and Evaluation
+scikit-learn==1.9.1
+
+# Visualization
+matplotlib==3.11.2
+
+# User Interface
+streamlit==1.68.0
+
+# Utilities
+tqdm==4.70.1
+PyYAML==6.0.4
+
+# Dataset Download
+awscli==1.46.3

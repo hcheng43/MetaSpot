@@ -1,0 +1,7 @@
+slide_id,scale,label,patch_count
+normal_001,coarse,0,157
+normal_001,fine,0,2214
+tumor_091,coarse,0,255
+tumor_091,coarse,1,31
+tumor_091,fine,0,3885
+tumor_091,fine,1,285
