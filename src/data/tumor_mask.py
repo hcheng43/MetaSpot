@@ -4,16 +4,19 @@ import cv2
 import numpy as np
 import openslide
 from annotations import load_annotations
+from slide_selection import (slide_parser, select_slides, slide_path,
+                             validate_annotations, processing_slide)
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 def generate_tumor_mask(slide_id):
+    validate_annotations(ROOT, [slide_id])
     processed = ROOT / 'data/processed'
     tissue = cv2.imread(str(processed / f'{slide_id}_tissue_mask.png'), cv2.IMREAD_GRAYSCALE)
     if tissue is None:
         raise FileNotFoundError(f'Missing tissue mask: {slide_id}')
-    with openslide.OpenSlide(str(ROOT / 'data/raw' / f'{slide_id}.tif')) as slide:
+    with openslide.OpenSlide(str(slide_path(ROOT, slide_id))) as slide:
         matches = [i for i, dims in enumerate(slide.level_dimensions) if dims == (tissue.shape[1], tissue.shape[0])]
         if not matches:
             raise ValueError('Tissue mask dimensions do not match a native slide level')
@@ -22,9 +25,7 @@ def generate_tumor_mask(slide_id):
         image = np.array(slide.read_region((0, 0), level, slide.level_dimensions[level]).convert('RGB'))
     mask = np.zeros_like(tissue)
     xml = ROOT / 'data/annotations' / f'{slide_id}.xml'
-    annotations = load_annotations(xml) if xml.exists() else []
-    if not xml.exists() and slide_id != 'normal_001':
-        raise FileNotFoundError(xml)
+    annotations = load_annotations(xml) if slide_id.startswith('tumor_') else []
     unknown = {a['group'] for a in annotations} - {'Tumor', 'Exclusion'}
     if unknown:
         raise ValueError(f'Unexpected annotation groups: {unknown}')
@@ -53,6 +54,14 @@ def generate_tumor_mask(slide_id):
     print(json.dumps(metadata, indent=2))
 
 
+def main():
+    args = slide_parser('Generate ground-truth tumor masks').parse_args()
+    slide_ids = select_slides(ROOT, args.slides)
+    validate_annotations(ROOT, slide_ids)
+    for index, slide_id in enumerate(slide_ids, 1):
+        with processing_slide(slide_id, index, len(slide_ids)):
+            generate_tumor_mask(slide_id)
+
+
 if __name__ == '__main__':
-    for slide_id in ['tumor_091', 'normal_001']:
-        generate_tumor_mask(slide_id)
+    main()

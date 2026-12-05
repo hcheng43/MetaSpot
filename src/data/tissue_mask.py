@@ -7,6 +7,7 @@ import openslide
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
+from slide_selection import slide_parser, select_slides, slide_path, processing_slide
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -63,36 +64,38 @@ def save_visualization(image, mask, output_path):
 
 
 def main():
+    args = slide_parser('Generate tissue masks for CAMELYON16 slides').parse_args()
+    slide_ids = select_slides(PROJECT_ROOT, args.slides)
     output_dir = PROJECT_ROOT / 'results'
     mask_dir = PROJECT_ROOT / 'data/processed'
     output_dir.mkdir(parents=True, exist_ok=True)
     mask_dir.mkdir(parents=True, exist_ok=True)
-    for slide_id in ['tumor_091', 'normal_001']:
-        print(f'\nProcessing {slide_id}')
-        slide_path = PROJECT_ROOT / 'data/raw' / f'{slide_id}.tif'
-        image, mask, downsample = generate_tissue_mask(slide_path)
-        mask_path = mask_dir / f'{slide_id}_tissue_mask.png'
-        if not cv2.imwrite(str(mask_path), mask):
-            raise IOError(f'Cannot write {mask_path}')
-        with openslide.OpenSlide(str(slide_path)) as slide:
-            metadata = {
-                'slide_id': slide_id,
-                'level': slide.get_best_level_for_downsample(32),
-                'downsample': downsample,
-                'level0_dimensions': list(slide.dimensions),
-                'mask_dimensions': [mask.shape[1], mask.shape[0]],
-                'origin_level0': [0, 0],
-                'tissue_pixels': int(np.count_nonzero(mask)),
-                'tissue_fraction': float(np.count_nonzero(mask) / mask.size),
-                'method': 'hsv_otsu_v2_baseline',
-                'parameters': {'threshold_factor': 0.5, 'minimum_threshold': 10,
-                               'closing_kernel': 11, 'opening_kernel': 3,
-                               'minimum_component_pixels': 100},
-            }
-        (mask_dir / f'{slide_id}_tissue_mask.json').write_text(
-            json.dumps(metadata, indent=2), encoding='utf-8')
-        save_visualization(image, mask, output_dir / f'{slide_id}_tissue_preview.png')
-        print(f'Saved: {mask_path}')
+    for index, slide_id in enumerate(slide_ids, 1):
+        with processing_slide(slide_id, index, len(slide_ids)):
+            path = slide_path(PROJECT_ROOT, slide_id)
+            image, mask, downsample = generate_tissue_mask(path)
+            mask_path = mask_dir / f'{slide_id}_tissue_mask.png'
+            if not cv2.imwrite(str(mask_path), mask):
+                raise IOError(f'Cannot write {mask_path}')
+            with openslide.OpenSlide(str(path)) as slide:
+                metadata = {
+                    'slide_id': slide_id,
+                    'level': slide.get_best_level_for_downsample(32),
+                    'downsample': downsample,
+                    'level0_dimensions': list(slide.dimensions),
+                    'mask_dimensions': [mask.shape[1], mask.shape[0]],
+                    'origin_level0': [0, 0],
+                    'tissue_pixels': int(np.count_nonzero(mask)),
+                    'tissue_fraction': float(np.count_nonzero(mask) / mask.size),
+                    'method': 'hsv_otsu_v2_baseline',
+                    'parameters': {'threshold_factor': 0.5, 'minimum_threshold': 10,
+                                   'closing_kernel': 11, 'opening_kernel': 3,
+                                   'minimum_component_pixels': 100},
+                }
+            (mask_dir / f'{slide_id}_tissue_mask.json').write_text(
+                json.dumps(metadata, indent=2), encoding='utf-8')
+            save_visualization(image, mask, output_dir / f'{slide_id}_tissue_preview.png')
+            print(f'Saved: {mask_path}')
 
 
 if __name__ == '__main__':

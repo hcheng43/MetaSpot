@@ -4,12 +4,15 @@ import cv2
 import numpy as np
 import pandas as pd
 import openslide
+from uuid import uuid4
+from slide_selection import (slide_parser, select_slides, slide_path,
+                             validate_annotations, processing_slide)
 
 ROOT = Path(__file__).resolve().parents[2]
 SIZE = 256
 MIN_TISSUE = 0.2
 
-
+# build manifest
 def build_manifest(slide_id):
     folder = ROOT / 'data/processed'
     tissue = cv2.imread(str(folder / f'{slide_id}_tissue_mask.png'), 0)
@@ -22,7 +25,7 @@ def build_manifest(slide_id):
     ti = cv2.integral((tissue > 0).astype(np.uint8), sdepth=cv2.CV_64F)
     tu = cv2.integral((tumor > 0).astype(np.uint8), sdepth=cv2.CV_64F)
     rows = []
-    path = ROOT / 'data/raw' / f'{slide_id}.tif'
+    path = slide_path(ROOT, slide_id)
     with openslide.OpenSlide(str(path)) as slide:
         mpp = float(slide.properties['openslide.mpp-x'])
         width, height = slide.dimensions
@@ -49,15 +52,36 @@ def build_manifest(slide_id):
     return rows
 
 
-if __name__ == '__main__':
+def main():
+    parser = slide_parser('Build the multi-resolution patch manifest')
+    parser.add_argument('--output', type=Path,
+                        default=ROOT / 'data/manifests/patches.parquet',
+                        help='Output Parquet path; default: data/manifests/patches.parquet')
+    args = parser.parse_args()
+    slide_ids = select_slides(ROOT, args.slides)
+    validate_annotations(ROOT, slide_ids)
     rows = []
-    for slide_id in ['tumor_091', 'normal_001']:
-        rows.extend(build_manifest(slide_id))
+    for index, slide_id in enumerate(slide_ids, 1):
+        with processing_slide(slide_id, index, len(slide_ids)):
+            slide_rows = build_manifest(slide_id)
+            if not slide_rows:
+                raise RuntimeError(f'No patches selected for {slide_id}')
+            rows.extend(slide_rows)
     if not rows:
         raise RuntimeError('No patches selected')
     df = pd.DataFrame(rows)
-    out = ROOT / 'data/manifests/patches.parquet'
+    out = args.output
     out.parent.mkdir(parents=True, exist_ok=True)
-    df.to_parquet(out, index=False)
+    # Publish the manifest only after all selected slides succeed.
+    tmp = out.with_name(f'.{out.name}.{uuid4().hex}.tmp.parquet')
+    try:
+        df.to_parquet(tmp, index=False)
+        tmp.replace(out)
+    finally:
+        tmp.unlink(missing_ok=True)
     print(df.groupby(['slide_id', 'scale', 'label']).size().to_string())
     print(f'Saved {len(df)} patches to {out}')
+
+
+if __name__ == '__main__':
+    main()
