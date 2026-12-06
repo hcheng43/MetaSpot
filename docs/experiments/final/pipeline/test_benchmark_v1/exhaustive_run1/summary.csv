@@ -1,0 +1,2 @@
+total_fine,coarse_scans,scanned_fine,total_positive,selected_positive,true_positive,false_positive,selection_recall,detection_recall,precision,fine_scan_savings,patch_eval_savings_proxy,split,strategy,budget,seed,exploration_fraction,fine_score_threshold,batch_size,gpu,coarse_setup_s,coarse_inference_s,fine_setup_s,mapping_selection_s,fine_inference_s,pipeline_s
+43229,0,43229,1146,1146,960,311,1.0,0.837696335078534,0.7553107789142408,0.0,0.0,test,exhaustive,1.0,42,0.2,0.05,32,NVIDIA GeForce RTX 4080,0.0,0.0,0.1811433999973815,0.0,158.6955797999981,158.98963430000003

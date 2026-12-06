@@ -8,7 +8,7 @@ Columbia University | EECS E6893 — Big Data Analytics
 
 MetaSpot is an academic computational pathology project investigating efficient, AI-guided review of lymph node whole-slide images (WSIs) for breast cancer metastases. The proposed system combines low-resolution screening, high-resolution analysis, and budget-aware region selection. The goal is to study the trade-off between detection sensitivity, reviewed tissue coverage, and computational cost, with particular attention to small lesions.
 
-**Current milestone:** Both ResNet18 models are trained, and the coarse-to-fine pipeline has been evaluated on the four-slide validation set using cached predictions and live GPU inference. At a 20% fine-patch budget, the hybrid strategy detected 282 of 349 positive patches, compared with 287 for exhaustive fine scanning. The measured pipeline time was 21.407 s versus 85.151 s for exhaustive scanning (3.98x speedup in these individual runs). Threshold refinement, lesion-level evaluation, repeated timing trials, internal test-set evaluation, and interactive visualization remain open.
+**Current milestone:** The coarse-to-fine inference pipeline, validation threshold study, exploration ablation, internal held-out test evaluation, raster-component evaluation, and repeated GPU timing trials are complete. On six internal test WSIs, at a fixed 20% fine-patch budget and threshold 0.05, hybrid review detected 868/1,146 positive patches and 35/53 raster tumor components, with 3.93× mean pipeline speedup over exhaustive fine review. Greedy detected 907/1,146 positive patches and 46/53 components with 4.00× speedup at the same budget. The Streamlit retrospective dashboard has been launched successfully on the project host. These findings support selective review as an efficiency trade-off, not clinical equivalence; hybrid exploration did not consistently improve detection.
 
 ## 2. System architecture
 
@@ -25,9 +25,9 @@ CAMELYON16 Whole-Slide Images
               |
        Fine Model (~20x)               [trained; selected patches only]
               |
-      Patch-Level Detection            [validated on development split]
+      Patch-Level Detection            [evaluated on validation and internal test]
               |
-    Lesion Evaluation & Dashboard     [planned]
+    Component Evaluation & Dashboard  [implemented]
 ```
 
 Ground-truth tumor annotations are used to construct supervised labels and evaluate performance. Region selection uses geometry and coarse-model scores, not ground-truth labels or fine-model scores. The live pipeline reads and scores only the selected fine patches. Exhaustive fine scanning reads and scores all fine candidates in the tissue-filtered manifest.
@@ -91,7 +91,7 @@ The [slide-level split configuration](configs/slide_splits.csv) is shared by bot
 | Internal test | 3 | 3 | 6 | 2,955 | 43,229 | 46,184 |
 | **Total** | **15** | **15** | **30** | **13,030** | **189,752** | **202,782** |
 
-No slide overlaps between splits. Patient-level independence has not been established. The internal test set is reserved for evaluation after model and inference choices are finalized.
+No slide overlaps between splits. Patient-level independence has not been established. The internal test set was evaluated after the primary model and inference configuration was fixed on validation data. It is an internal slide-disjoint holdout, not the official CAMELYON16 challenge test set.
 
 ## 5. Trained patch classifiers
 
@@ -113,63 +113,131 @@ The initial training commands use ImageNet initialization, batch size 32, seed 4
 
 ## 6. Spatial mapping and region selection
 
-The validation manifest contains 1,422 coarse patches and 21,026 fine patches. Fine-patch centers are mapped to coarse-patch footprints in level-zero WSI coordinates using slide-specific geometry. The mapping retains unmatched fine patches.
+The validation manifest contains 1,422 coarse patches and 21,026 fine patches; the internal test manifest contains 2,955 coarse patches and 43,229 fine patches. Fine-patch centers are mapped to coarse-patch footprints in level-zero WSI coordinates using slide-specific geometry. The mapping retains unmatched fine patches.
 
-| Mapping outcome | Fine patches |
-|---|---:|
-| Mapped to a coarse parent | 19,524 |
-| Unmapped but retained | 1,502 |
-| Total | 21,026 |
-| Mapping coverage | 92.86% |
+| Mapping outcome | Validation | Internal test |
+|---|---:|---:|
+| Mapped to a coarse parent | 19,524 | 39,703 |
+| Unmapped but retained | 1,502 | 3,526 |
+| Total | 21,026 | 43,229 |
+| Mapping coverage | 92.86% | 91.84% |
 
 Budgets are allocated independently per slide. Each nonempty slide receives `max(1, floor(budget * candidate_count))` fine patches, capped at its candidate count. Greedy prioritizes inherited coarse scores, with unmapped patches ranked last. Random is a uniform selection baseline. Hybrid assigns approximately 80% of its budget to greedy selection and 20% to uniform exploration among the remaining candidates, including unmapped patches. The exploration fraction and seed are configurable (initial values: 0.2 and 42). Each strategy selects the same number of fine patches for a given budget. The mapping coverage is not detection recall.
 
-## 7. Validation experiments
+## 7. Experimental results
 
-### Cached prediction replay
+### 7.1 Validation and frozen configuration
 
-All 22,448 validation patches were scored. The fine candidate set contains 349 positive patches. Cached replay compares random, greedy, and hybrid selection at identical per-slide budgets without recomputing all model outputs for each setting. A fixed fine-model score threshold of 0.5 is used. Unselected positive patches count as missed detections.
+Threshold 0.5 was the initial development operating point. For hybrid review at 20% fine budget, the threshold sweep gave the following representative results (349 positive fine candidates):
 
-| Fine budget | Fine patches selected | Random detection recall | Greedy detection recall | Hybrid detection recall |
+| Fine score threshold | True positives | False positives | Patch recall | Patch precision |
+|---:|---:|---:|---:|---:|
+| 0.5 | 282 | 12 | 80.80% | 95.92% |
+| 0.2 | 289 | 17 | 82.81% | 94.44% |
+| 0.1 | 293 | 25 | 83.95% | 92.14% |
+| 0.05 | 296 | 31 | 84.81% | 90.52% |
+| 0.01 | 302 | 65 | 86.53% | 82.29% |
+| 0.001 | 314 | 246 | 89.97% | 56.07% |
+
+Threshold 0.3 was also evaluated; its complete CSV is included in the threshold study. Threshold 0.05 was chosen as a validation operating point balancing patch recall and precision (a provisional 90% hybrid precision criterion), and recovered the raster component in `tumor_012` that was missed at 0.5. Only two of its ten positive fine patches were detected at the new threshold; this remains a difficult slide. Softmax scores are not calibrated probabilities.
+
+Exploration ablation used the same validation slides, threshold 0.05, 20% fine budget, and paired seeds 42–46. Each row is the mean across five selection runs, not five independent patient cohorts.
+
+| Exploration fraction | Mean true positives | Mean patch recall | Mean patch precision | Mean unmapped patches selected |
+|---:|---:|---:|---:|---:|
+| 0% (greedy) | 296.0 | 84.81% | 88.89% | 0.0 |
+| 10% | 296.8 | 85.04% | 88.97% | 37.4 |
+| 20% | 297.0 | 85.10% | 90.38% | 76.0 |
+| 40% | 291.0 | 83.38% | 89.54% | 134.6 |
+
+The 20% exploration setting gave the highest mean validation recall and precision among the tested fractions, but the gain over greedy was small. No statistical significance or general benefit is established.
+
+**Primary configuration, fixed before internal test inference:** coarse checkpoint epoch 2; fine checkpoint epoch 3; per-slide fine budget 0.2; hybrid exploration fraction 0.2; fine score threshold 0.05; seed 42; inference batch size 32. Greedy, uniform random, and exhaustive fine review serve as comparators. Additional test budgets are descriptive sensitivity analyses, not a search for a new operating point.
+
+### 7.2 Validation operating point
+
+| Metric | Random | Greedy | Hybrid | Exhaustive |
 |---|---:|---:|---:|---:|
-| 5% | 1,050 | 5.16% | 75.93% | 75.64% |
-| 10% | 2,101 | 10.03% | 77.94% | 77.36% |
-| 20% | 4,203 | 16.62% | 80.80% | 80.80% |
-| 30% | 6,306 | 24.36% | 81.95% | 81.09% |
-| 50% | 10,512 | 40.97% | 81.95% | 81.95% |
-| 100% | 21,026 | 82.23% | 82.23% | 82.23% |
+| Fine budget | 20% | 20% | 20% | 100% |
+| Fine patches reviewed | 4,203 | 4,203 | 4,203 | 21,026 |
+| True positives | 61 | 296 | 296 | 302 |
+| False positive patches | 20 | 37 | 31 | 90 |
+| Patch recall | 17.48% | 84.81% | 84.81% | 86.53% |
+| Patch precision | 75.31% | 88.89% | 90.52% | 77.04% |
+| Raster components detected | 5/6 | 6/6 | 6/6 | 6/6 |
 
-All 100% budget selections reproduce exhaustive fine detection. See [budget metrics](docs/experiments/val_replay/budget_metrics.csv) and [per-slide metrics](docs/experiments/val_replay/per_slide_metrics.csv).
+Hybrid retained 296/302 (98.01%) of exhaustive true-positive patch detections while reviewing 80.01% fewer fine patches. Absolute patch recall was 84.81%, not 98.01%. At threshold 0.5 all four strategies detected only five of six raster components.
 
-### Live inference and runtime
+### 7.3 Internal held-out test results
 
-The live pipeline recomputes coarse scores, maps and selects regions, then reads and scores only the selected fine patches. Exhaustive fine scanning uses no coarse model. The detection counts match the cached replay for these configurations.
+The six test WSIs contain 43,229 fine candidates, including 1,146 positive patches. The model checkpoints and primary inference configuration were not adjusted using the test results.
 
-| Metric | Exhaustive fine | Greedy, 20% | Hybrid, 20% |
-|---|---:|---:|---:|
-| Coarse evaluations | 0 | 1,422 | 1,422 |
-| Fine evaluations | 21,026 | 4,203 | 4,203 |
-| Total patch evaluations | 21,026 | 5,625 | 5,625 |
-| Selected positive fine patches | 349 | 339 | 339 |
-| True positives | 287 | 282 | 282 |
-| False positives | 31 | 13 | 12 |
-| Selection recall | 100% | 97.13% | 97.13% |
-| Detection recall | 82.23% | 80.80% | 80.80% |
-| Precision | 90.25% | 95.59% | 95.92% |
-| Fine scan savings | 0% | 80.01% | 80.01% |
-| Total patch-count savings (proxy) | 0% | 73.25% | 73.25% |
-| Pipeline runtime (s) | 85.151 | 19.694 | 21.407 |
-| Speedup vs. exhaustive | 1.00x | 4.32x | 3.98x |
+| Metric | Random | Greedy | Hybrid | Exhaustive |
+|---|---:|---:|---:|---:|
+| Fine budget | 20% | 20% | 20% | 100% |
+| Fine patches reviewed | 8,644 | 8,644 | 8,644 | 43,229 |
+| Coarse patches evaluated | 0 | 2,955 | 2,955 | 0 |
+| Total model patch evaluations | 8,644 | 11,599 | 11,599 | 43,229 |
+| Selected positive patches | 238 | 1,042 | 981 | 1,146 |
+| True positives | 209 | 907 | 868 | 960 |
+| False positive patches | 63 | 129 | 102 | 311 |
+| Selection recall | 20.77% | 90.92% | 85.60% | 100% |
+| Patch recall | 18.24% | 79.14% | 75.74% | 83.77% |
+| Patch precision | 76.84% | 87.55% | 89.48% | 75.53% |
+| Fine patch-count reduction | 80.00% | 80.00% | 80.00% | 0% |
+| Total patch-count reduction (proxy) | 80.00% | 73.17% | 73.17% | 0% |
+| Raster components selected | 33/53 | 48/53 | 38/53 | 53/53 |
+| Raster components detected | 26/53 | 46/53 | 35/53 | 52/53 |
+| Raster component recall | 49.06% | 86.79% | 66.04% | 98.11% |
 
-Run summaries: [exhaustive](docs/experiments/live/val_exhaustive_b1/summary.csv), [greedy](docs/experiments/live/val_greedy_b0.2/summary.csv), [hybrid](docs/experiments/live/val_hybrid_b0.2/summary.csv). Per-slide results are in the corresponding directories.
+Hybrid retained 868/960 (90.42%) of exhaustive true-positive patch detections, but only 35/53 raster components were detected. At the same fine budget, greedy detected 39 more positive patches and 11 more raster components, with 27 additional false-positive patches. The hybrid strategy did not generalize as a consistent improvement over greedy.
 
-These preliminary validation runs show that coarse-guided selection can retain 282/287 (98.26%) of the positive-patch detections made by exhaustive fine scanning while evaluating only about 20% of fine candidates. This is relative retention, not 98.26% absolute sensitivity. Absolute patch-level recall is 80.80%. Hybrid and greedy have identical aggregate detection recall at this budget, with one fewer false positive for hybrid. An additional benefit from exploration has not been established.
+**Descriptive test budget sweep** (fixed threshold 0.05 and seed 42):
 
-Each runtime is from an individual run on the RTX 4080. Timing includes model setup, WSI patch reads, inference, and (where applicable) mapping and selection, but excludes preprocessing, metric calculation, and export. Disk caching and run order can affect timing. Repeated, controlled timing trials are needed before making a general speedup claim. Patch-count savings are a cost proxy, not a measured FLOP or runtime reduction.
+| Fine budget | Random patch recall | Greedy patch recall | Hybrid patch recall |
+|---:|---:|---:|---:|
+| 5% | 4.45% | 28.10% | 24.26% |
+| 10% | 8.81% | 53.32% | 44.59% |
+| 20% | 18.24% | 79.14% | 75.74% |
+| 30% | 27.84% | 82.02% | 81.06% |
+| 50% | 44.68% | 82.81% | 82.81% |
+| 100% | 83.77% | 83.77% | 83.77% |
 
-### Important failure case
+At 100% all strategies reproduce exhaustive detection. Unselected positive patches count as false negatives. Exhaustive means all tissue-filtered fine candidates, not every pixel of a WSI.
 
-In the hybrid 20% run, all 10 positive fine patches of `tumor_012` were selected but none were classified positive at threshold 0.5. For `tumor_014`, 282 of 339 positive patches were detected. The aggregate recall therefore conceals substantial slide-level variation. Selection cannot recover positives that the fine classifier misses at the chosen threshold. The next experiments should characterize this failure using validation data, investigate threshold/precision trade-offs, and measure lesion-level detection rather than treating patch recall as lesion sensitivity.
+### 7.4 Raster component detection and failure analysis
+
+The component proxy uses 8-connected components of rasterized tumor masks at the stored mask resolution. A component is selected if at least one selected fine-patch footprint overlaps it, and detected if at least one overlapping selected patch exceeds the score threshold. This is not a count of clinically verified lesions, official CAMELYON16 FROC, or a clinical diagnostic metric. False positives remain patch counts. Components need not correspond one-to-one to XML polygons or separate biological lesions.
+
+| Test tumor slide | Raster components | Random detected | Greedy detected | Hybrid detected | Exhaustive detected |
+|---|---:|---:|---:|---:|---:|
+| tumor_010 | 3 | 0 | 0 | 0 | 3 |
+| tumor_011 | 46 | 22 | 43 | 32 | 45 |
+| tumor_013 | 4 | 4 | 3 | 3 | 4 |
+| **Total** | **53** | **26** | **46** | **35** | **52** |
+
+On `tumor_010`, every 20% strategy failed to detect any component despite exhaustive review detecting all three. For hybrid overall, 15 of 18 missed components had no selected overlapping fine candidate, and three were selected but not detected. Selection was therefore the larger source of component misses in this test configuration. Component counts are dominated by `tumor_011`, so aggregate recall is sensitive to that slide. These failure cases should remain visible in the report and dashboard; the test results are not used to retune the reported configuration.
+
+### 7.5 Repeated live GPU benchmarks
+
+All timed runs used the fixed threshold, batch size, checkpoints and seed on the RTX 4080 / NVMe SSD host. Three runs per strategy per split were performed with cyclically rotated strategy order. Detection counts matched cached replay in all 18 runs. Time includes model setup, WSI reads, inference, and mapping/selection where applicable; it excludes initial preprocessing, metric calculation and file export.
+
+| Split | Strategy | Run 1 (s) | Run 2 (s) | Run 3 (s) | Mean ± sample SD (s) | Speedup |
+|---|---|---:|---:|---:|---:|---:|
+| Validation | Exhaustive | 81.93 | 77.45 | 77.83 | 79.07 ± 2.48 | 1.00× |
+| Validation | Greedy | 17.61 | 16.45 | 18.39 | 17.48 ± 0.97 | 4.52× |
+| Validation | Hybrid | 18.11 | 18.80 | 19.35 | 18.75 ± 0.62 | 4.22× |
+| Internal test | Exhaustive | 158.99 | 159.31 | 162.06 | 160.12 ± 1.69 | 1.00× |
+| Internal test | Greedy | 39.06 | 40.46 | 40.62 | 40.05 ± 0.86 | 4.00× |
+| Internal test | Hybrid | 40.77 | 40.12 | 41.40 | 40.76 ± 0.64 | 3.93× |
+
+Mean hybrid runtime reductions are 76.28% (validation) and 74.54% (test). Disk caching and shared-host activity can still affect wall-clock time; this is not a claim about physical scanner acquisition time. Patch-count reduction is a cost proxy, not measured FLOP reduction. The random baseline is replay-only; no live timing is reported for it.
+
+### 7.6 Interactive dashboard
+
+The Streamlit interface in `src/dashboard/app.py` reads stored validation and internal-test outputs. It presents strategy comparisons, budget-recall curves, repeated timing tables, original WSI thumbnails, coarse score heatmaps, fine review maps, optional ground-truth overlays, and per-slide failure analysis. Fine scores of unselected patches are hidden in the review view. The interface is retrospective, read-only, and does not run new inference or perform test-set tuning. The dashboard was launched successfully on the project host; full interaction and cross-machine testing are not established by that launch alone.
+
+The compact result archive is organized under `docs/experiments/final/` (evaluation CSVs and repeated run summaries/configuration). Initial threshold-0.5 development results remain in `docs/experiments/val_replay/` and `docs/experiments/live/` for provenance. The dashboard itself reads local `results/` and `data/` files, not just the compact GitHub archive.
 
 ## 8. Development environment
 
@@ -178,6 +246,7 @@ In the hybrid 20% run, all 10 positive fine patches of `tumor_012` were selected
 | OS | Windows 11 |
 | Python | 3.12.16 |
 | GPU | NVIDIA GeForce RTX 4080 (16 GB VRAM) |
+| Storage | SK hynix PC801 1 TB NVMe SSD (project on D:) |
 | PyTorch / torchvision | 2.11.0+cu128 / 0.26.0+cu128 |
 | WSI processing | OpenSlide, OpenCV |
 | Metadata | Pandas, Apache Parquet |
@@ -265,15 +334,68 @@ python -m src.evaluation.evaluate
 
 The inference scripts save validation Parquet files in `results/inference/`. The evaluation script writes aggregate and per-slide CSV files under `results/evaluation/val_v1/`. By default these commands use the validation split and refuse to overwrite existing results.
 
-### Live inference benchmark
+### Validation threshold study and exploration ablation
+
+After the initial validation replay, run the threshold study using fresh output directories:
 
 ```powershell
-python -m src.inference.pipeline --strategy exhaustive
-python -m src.inference.pipeline --strategy greedy --budget 0.2
-python -m src.inference.pipeline --strategy hybrid --budget 0.2
+foreach ($t in @(0.3, 0.2, 0.1, 0.05, 0.01, 0.001)) {
+    python -m src.evaluation.evaluate --threshold $t --output-dir "results/evaluation/val_threshold_$t"
+    if ($LASTEXITCODE -ne 0) { throw "Threshold evaluation failed" }
+}
+foreach ($e in @(0, 0.1, 0.2, 0.4)) {
+    foreach ($s in @(42, 43, 44, 45, 46)) {
+        $sel = "results/inference/ablation_e${e}_s${s}.parquet"
+        $out = "results/evaluation/val_ablation_e${e}_s${s}"
+        python -m src.inference.budget_selection --budgets 0.2 1.0 --exploration $e --seed $s --output $sel
+        if ($LASTEXITCODE -ne 0) { throw "Selection failed" }
+        python -m src.evaluation.evaluate --threshold 0.05 --selections $sel --output-dir $out
+        if ($LASTEXITCODE -ne 0) { throw "Evaluation failed" }
+    }
+}
+python -m src.evaluation.lesion_evaluation --split val --budget 0.2 --thresholds 0.5 0.05
 ```
 
-Each run saves `summary.csv`, `per_slide.csv`, prediction Parquet files and `run.json` to a distinct directory under `results/pipeline/`. Use `--output-dir` with a fresh directory for additional timing repetitions. The live inference commands default to validation. Do not run the held-out test split until the model, threshold, budget, exploration strategy and evaluation protocol are finalized.
+### Held-out evaluation (frozen configuration only)
+
+```powershell
+python -m src.inference.predict --split test --scale coarse
+python -m src.inference.predict --split test --scale fine
+python -m src.inference.region_mapping --split test
+python -m src.inference.budget_selection --split test --exploration 0.2 --seed 42
+python -m src.evaluation.evaluate --split test --threshold 0.05
+python -m src.evaluation.lesion_evaluation --split test --budget 0.2 --thresholds 0.05
+```
+
+Full fine scoring is needed for the exhaustive reference and retrospective replay, but not for live selective inference. Inspect the test outputs without changing the primary settings.
+
+### Repeated live inference benchmarks
+
+```powershell
+$methods = @("exhaustive", "greedy", "hybrid")
+foreach ($split in @("val", "test")) {
+    foreach ($i in 0..2) {
+        foreach ($j in 0..2) {
+            $strategy = $methods[($i + $j) % 3]
+            $out = "results/pipeline/${split}_benchmark_v1/${strategy}_run$($i+1)"
+            python -m src.inference.pipeline --split $split --strategy $strategy --budget 0.2 --exploration 0.2 --seed 42 --threshold 0.05 --batch-size 32 --output-dir $out
+            if ($LASTEXITCODE -ne 0) { throw "Benchmark failed" }
+        }
+    }
+}
+```
+
+Each run saves `summary.csv`, `per_slide.csv`, prediction Parquet files and `run.json` to a distinct directory. Existing outputs are protected; do not rerun these commands over completed directories. Use fresh paths for new experiments.
+
+### Launch the dashboard
+
+Run on the host with the existing WSI files and saved results:
+
+```powershell
+python -m streamlit run src/dashboard/app.py --server.address 127.0.0.1 --server.port 8501
+```
+
+Open `http://localhost:8501` in a browser on the host. For remote viewing, use an authorized SSH local port forward or the VS Code Remote-SSH Ports panel rather than exposing the service publicly. On a new installation, generate the expected `results/` files before starting the dashboard.
 
 ## 10. Repository layout
 
@@ -301,8 +423,11 @@ MetaSpot/
 |   |   |-- region_mapping.py
 |   |   |-- budget_selection.py
 |   |   `-- pipeline.py
-|   `-- evaluation/
-|       `-- evaluate.py
+|   |-- evaluation/
+|   |   |-- evaluate.py
+|   |   `-- lesion_evaluation.py
+|   `-- dashboard/
+|       `-- app.py
 `-- docs/
     |-- figures/
     `-- experiments/
@@ -310,10 +435,10 @@ MetaSpot/
         |-- coarse_v1_history.csv
         |-- fine_v1_history.csv
         |-- val_replay/
-        `-- live/
-            |-- val_exhaustive_b1/
-            |-- val_greedy_b0.2/
-            `-- val_hybrid_b0.2/
+        |-- live/
+        `-- final/
+            |-- evaluation/
+            `-- pipeline/
 ```
 
 Raw images, generated masks, Parquet manifests, virtual environments, model weights, and runtime outputs are kept outside version control. Selected compact experiment CSVs are tracked under `docs/experiments/`. Team members with authorized host access can reuse the data and checkpoints directly.
@@ -333,10 +458,11 @@ Raw images, generated masks, Parquet manifests, virtual environments, model weig
 - [x] Budget-aware greedy, random, and hybrid selection
 - [x] Cached validation comparison and live inference integration
 - [x] Initial live validation runtime benchmark
-- [ ] Validation threshold analysis and small-lesion failure analysis
-- [ ] Controlled repeated runtime measurements and exploration ablation
-- [ ] Lesion-level evaluation and held-out test evaluation
-- [ ] Interactive visualization interface
+- [x] Validation threshold analysis and slide-level failure analysis
+- [x] Repeated runtime measurements and exploration ablation
+- [x] Raster component evaluation and internal held-out test evaluation
+- [x] Interactive visualization implementation and local launch
+- [ ] Final report and presentation
 
 ## 12. Team
 
@@ -350,4 +476,4 @@ The team responsibilities above describe the project roles; the present mileston
 
 ## 13. Limitations and disclaimer
 
-This is a small, selected course-project cohort, not the full CAMELYON16 benchmark. Class imbalance, positive patches concentrated on a few slides, coarse mask resolution, possible patient-level dependence, and a small internal test set limit the interpretation of the results. Budget-aware selection has preliminary patch-level validation on four slides, but lesion-level detection, threshold robustness, exploration benefit, and held-out test performance remain unvalidated. The current candidate set is limited to tissue-filtered grid patches. Live runtime comparisons are single-run development measurements and exclude preprocessing. MetaSpot is intended for educational and experimental use, not clinical diagnosis or medical decision-making.
+This is a small, selected course-project cohort, not the full CAMELYON16 benchmark. Slide-level independence does not establish patient-level independence. Class imbalance, concentrated positive patches and raster components, coarse mask resolution, and only six internal test WSIs limit generalization. Threshold selection and ablation use four validation slides, including only two tumor slides; paired random seeds measure selection variability, not independent-cohort uncertainty. The held-out results show a clear efficiency–detection trade-off, especially for hybrid component recall and the missed `tumor_010` case. The component metric is a mask-overlap proxy, not official lesion-level sensitivity or FROC. The candidate set is limited to tissue-filtered grid patches. Live timing excludes preprocessing and export, and measures software inference on existing digitized slides, not physical scanning. Model scores are uncalibrated. No clinical equivalence, diagnostic safety, or statistical superiority is established. MetaSpot is intended for educational and experimental use, not clinical diagnosis or medical decision-making.

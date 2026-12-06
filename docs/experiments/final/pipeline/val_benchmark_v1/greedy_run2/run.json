@@ -1,0 +1,16 @@
+{
+  "split": "val",
+  "strategy": "greedy",
+  "budget": 0.2,
+  "seed": 42,
+  "exploration_fraction": 0.2,
+  "fine_score_threshold": 0.05,
+  "batch_size": 32,
+  "gpu": "NVIDIA GeForce RTX 4080",
+  "coarse_setup_s": 0.17147579998709261,
+  "coarse_inference_s": 4.335380599979544,
+  "fine_setup_s": 0.1373641999962274,
+  "mapping_selection_s": 0.08897509999223985,
+  "fine_inference_s": 11.665354900003877,
+  "pipeline_s": 16.452185600006487
+}

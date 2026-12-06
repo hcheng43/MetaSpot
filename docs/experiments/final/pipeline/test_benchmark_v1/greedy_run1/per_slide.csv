@@ -1,0 +1,7 @@
+slide_id,total_fine,coarse_scans,scanned_fine,total_positive,selected_positive,true_positive,false_positive,selection_recall,detection_recall,precision,fine_scan_savings,patch_eval_savings_proxy,split,strategy,budget,seed,exploration_fraction,fine_score_threshold,batch_size,gpu
+normal_010,2528,171,505,0,0,0,3,,,0.0,0.8002373417721519,0.7325949367088608,test,greedy,0.2,42,0.2,0.05,32,NVIDIA GeForce RTX 4080
+normal_011,11920,806,2384,0,0,0,8,,,0.0,0.8,0.7323825503355705,test,greedy,0.2,42,0.2,0.05,32,NVIDIA GeForce RTX 4080
+normal_014,2598,177,519,0,0,0,0,,,,0.8002309468822171,0.7321016166281755,test,greedy,0.2,42,0.2,0.05,32,NVIDIA GeForce RTX 4080
+tumor_010,12061,819,2412,12,1,0,36,0.08333333333333333,0.0,0.0,0.8000165823729376,0.7321117651935992,test,greedy,0.2,42,0.2,0.05,32,NVIDIA GeForce RTX 4080
+tumor_011,7052,484,1410,1075,986,867,49,0.9172093023255814,0.8065116279069767,0.9465065502183406,0.8000567214974476,0.7314237095859331,test,greedy,0.2,42,0.2,0.05,32,NVIDIA GeForce RTX 4080
+tumor_013,7070,498,1414,59,55,40,33,0.9322033898305084,0.6779661016949152,0.547945205479452,0.8,0.7295615275813296,test,greedy,0.2,42,0.2,0.05,32,NVIDIA GeForce RTX 4080

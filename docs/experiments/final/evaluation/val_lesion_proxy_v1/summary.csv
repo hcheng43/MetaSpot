@@ -1,0 +1,9 @@
+split,strategy,budget,threshold,seed,exploration_fraction,total_components,candidate_components,selected_components,detected_components,fine_scans,false_positive_patches,candidate_coverage,component_selection_recall,component_detection_recall,detection_recall_given_candidate
+val,greedy,0.2,0.5,42,0.2,6,6,6,5,4203,13,1.0,1.0,0.8333333333333334,0.8333333333333334
+val,hybrid,0.2,0.5,42,0.2,6,6,6,5,4203,12,1.0,1.0,0.8333333333333334,0.8333333333333334
+val,random,0.2,0.5,42,0.2,6,6,6,5,4203,10,1.0,1.0,0.8333333333333334,0.8333333333333334
+val,exhaustive,1.0,0.5,42,0.2,6,6,6,5,21026,31,1.0,1.0,0.8333333333333334,0.8333333333333334
+val,greedy,0.2,0.05,42,0.2,6,6,6,6,4203,37,1.0,1.0,1.0,1.0
+val,hybrid,0.2,0.05,42,0.2,6,6,6,6,4203,31,1.0,1.0,1.0,1.0
+val,random,0.2,0.05,42,0.2,6,6,6,5,4203,20,1.0,1.0,0.8333333333333334,0.8333333333333334
+val,exhaustive,1.0,0.05,42,0.2,6,6,6,6,21026,90,1.0,1.0,1.0,1.0
