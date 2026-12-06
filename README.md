@@ -8,7 +8,7 @@ Columbia University | EECS E6893 — Big Data Analytics
 
 MetaSpot is an academic computational pathology project investigating efficient, AI-guided review of lymph node whole-slide images (WSIs) for breast cancer metastases. The proposed system combines low-resolution screening, high-resolution analysis, and budget-aware region selection. The goal is to study the trade-off between detection sensitivity, reviewed tissue coverage, and computational cost, with particular attention to small lesions.
 
-**Current milestone:** 30 WSIs have been preprocessed and split into training, validation, and internal test sets. The initial coarse-resolution ResNet18 classifier has completed training. Fine-resolution training and budget-aware inference are next steps; the full end-to-end detection system has not yet been evaluated.
+**Current milestone:** Both ResNet18 models are trained, and the coarse-to-fine pipeline has been evaluated on the four-slide validation set using cached predictions and live GPU inference. At a 20% fine-patch budget, the hybrid strategy detected 282 of 349 positive patches, compared with 287 for exhaustive fine scanning. The measured pipeline time was 21.407 s versus 85.151 s for exhaustive scanning (3.98x speedup in these individual runs). Threshold refinement, lesion-level evaluation, repeated timing trials, internal test-set evaluation, and interactive visualization remain open.
 
 ## 2. System architecture
 
@@ -19,16 +19,18 @@ CAMELYON16 Whole-Slide Images
               |
      Multi-Resolution Manifest         [complete]
               |
-      Coarse Model (~5x)               [initial model trained]
+      Coarse Model (~5x)               [trained]
               |
-   Budget-Aware Region Selection       [planned]
+   Spatial Mapping & Budget Selection  [implemented]
               |
-       Fine Model (~20x)               [planned]
+       Fine Model (~20x)               [trained; selected patches only]
               |
-    Evaluation & Visualization         [planned]
+      Patch-Level Detection            [validated on development split]
+              |
+    Lesion Evaluation & Dashboard     [planned]
 ```
 
-Ground-truth tumor annotations are used to construct supervised labels and evaluate performance. They must not be used for inference-time region selection.
+Ground-truth tumor annotations are used to construct supervised labels and evaluate performance. Region selection uses geometry and coarse-model scores, not ground-truth labels or fine-model scores. The live pipeline reads and scores only the selected fine patches. Exhaustive fine scanning reads and scores all fine candidates in the tissue-filtered manifest.
 
 ## 3. Dataset and preprocessing
 
@@ -91,24 +93,85 @@ The [slide-level split configuration](configs/slide_splits.csv) is shared by bot
 
 No slide overlaps between splits. Patient-level independence has not been established. The internal test set is reserved for evaluation after model and inference choices are finalized.
 
-## 5. Initial coarse model
+## 5. Trained patch classifiers
 
-The current classifier is a binary ResNet18 trained on coarse patches. The PyTorch dataset dynamically reads WSI regions using OpenSlide and applies ImageNet normalization. Training uses inverse-frequency weighted random sampling with replacement; validation uses the original class distribution. The training script supports CUDA mixed precision, AdamW, and checkpoint selection by validation average precision (AP).
+Both classifiers are binary ResNet18 networks. The PyTorch dataset dynamically reads WSI regions using OpenSlide and applies ImageNet normalization. Training uses inverse-frequency weighted random sampling with replacement; validation retains the original class distribution. The training script supports CUDA mixed precision, AdamW, cross-entropy loss, and checkpoint selection by validation average precision (AP).
 
-Initial run configuration: ImageNet initialization, batch size 32, learning rate `1e-4`, 10 epochs, random seed 42, single-process data loading, and cross-entropy loss.
+| Metric / configuration | Coarse (~5x) | Fine (~20x) |
+|---|---:|---:|
+| Training patches | 8,653 | 125,497 |
+| Validation patches | 1,422 | 21,026 |
+| Epochs completed | 10 | 3 |
+| Best epoch (by validation AP) | 2 | 3 |
+| Training loss at best epoch | 0.004219 | 0.005839 |
+| Validation loss | 0.056402 | 0.024352 |
+| Validation AP | **0.763495** | **0.889882** |
+| Validation ROC-AUC | 0.940445 | 0.974787 |
+| Peak allocated GPU memory | 0.672 GiB | 0.672 GiB |
 
-| Metric | Best validation-AP checkpoint |
+The initial training commands use ImageNet initialization, batch size 32, seed 42, and learning rates `1e-4` (coarse) and `5e-5` (fine). The training histories are available in [coarse_v1_history.csv](docs/experiments/coarse_v1_history.csv) and [fine_v1_history.csv](docs/experiments/fine_v1_history.csv). Coarse validation AP declined to 0.3250 at epoch 10; fine AP at epochs 1 and 3 was nearly identical. Both best checkpoints were loaded successfully. These metrics are patch-level results from four validation slides; the two resolutions have different patch populations and their AP values are not a direct measure of end-to-end detection improvement.
+
+## 6. Spatial mapping and region selection
+
+The validation manifest contains 1,422 coarse patches and 21,026 fine patches. Fine-patch centers are mapped to coarse-patch footprints in level-zero WSI coordinates using slide-specific geometry. The mapping retains unmatched fine patches.
+
+| Mapping outcome | Fine patches |
 |---|---:|
-| Best epoch | 2 of 10 |
-| Training loss | 0.004219 |
-| Validation loss | 0.056402 |
-| Validation AP | **0.763495** |
-| Validation ROC-AUC | **0.940445** |
-| Peak allocated GPU memory | 0.672 GiB |
+| Mapped to a coarse parent | 19,524 |
+| Unmapped but retained | 1,502 |
+| Total | 21,026 |
+| Mapping coverage | 92.86% |
 
-The complete training log is available in [coarse_v1_history.csv](docs/experiments/coarse_v1_history.csv). Validation AP declined to 0.3250 at epoch 10, suggesting training instability or overfitting. The selected checkpoint is the best-validation-AP model rather than the last epoch. These are patch-level validation metrics from four slides, not independent test results or clinical validation.
+Budgets are allocated independently per slide. Each nonempty slide receives `max(1, floor(budget * candidate_count))` fine patches, capped at its candidate count. Greedy prioritizes inherited coarse scores, with unmapped patches ranked last. Random is a uniform selection baseline. Hybrid assigns approximately 80% of its budget to greedy selection and 20% to uniform exploration among the remaining candidates, including unmapped patches. The exploration fraction and seed are configurable (initial values: 0.2 and 42). Each strategy selects the same number of fine patches for a given budget. The mapping coverage is not detection recall.
 
-## 6. Development environment
+## 7. Validation experiments
+
+### Cached prediction replay
+
+All 22,448 validation patches were scored. The fine candidate set contains 349 positive patches. Cached replay compares random, greedy, and hybrid selection at identical per-slide budgets without recomputing all model outputs for each setting. A fixed fine-model score threshold of 0.5 is used. Unselected positive patches count as missed detections.
+
+| Fine budget | Fine patches selected | Random detection recall | Greedy detection recall | Hybrid detection recall |
+|---|---:|---:|---:|---:|
+| 5% | 1,050 | 5.16% | 75.93% | 75.64% |
+| 10% | 2,101 | 10.03% | 77.94% | 77.36% |
+| 20% | 4,203 | 16.62% | 80.80% | 80.80% |
+| 30% | 6,306 | 24.36% | 81.95% | 81.09% |
+| 50% | 10,512 | 40.97% | 81.95% | 81.95% |
+| 100% | 21,026 | 82.23% | 82.23% | 82.23% |
+
+All 100% budget selections reproduce exhaustive fine detection. See [budget metrics](docs/experiments/val_replay/budget_metrics.csv) and [per-slide metrics](docs/experiments/val_replay/per_slide_metrics.csv).
+
+### Live inference and runtime
+
+The live pipeline recomputes coarse scores, maps and selects regions, then reads and scores only the selected fine patches. Exhaustive fine scanning uses no coarse model. The detection counts match the cached replay for these configurations.
+
+| Metric | Exhaustive fine | Greedy, 20% | Hybrid, 20% |
+|---|---:|---:|---:|
+| Coarse evaluations | 0 | 1,422 | 1,422 |
+| Fine evaluations | 21,026 | 4,203 | 4,203 |
+| Total patch evaluations | 21,026 | 5,625 | 5,625 |
+| Selected positive fine patches | 349 | 339 | 339 |
+| True positives | 287 | 282 | 282 |
+| False positives | 31 | 13 | 12 |
+| Selection recall | 100% | 97.13% | 97.13% |
+| Detection recall | 82.23% | 80.80% | 80.80% |
+| Precision | 90.25% | 95.59% | 95.92% |
+| Fine scan savings | 0% | 80.01% | 80.01% |
+| Total patch-count savings (proxy) | 0% | 73.25% | 73.25% |
+| Pipeline runtime (s) | 85.151 | 19.694 | 21.407 |
+| Speedup vs. exhaustive | 1.00x | 4.32x | 3.98x |
+
+Run summaries: [exhaustive](docs/experiments/live/val_exhaustive_b1/summary.csv), [greedy](docs/experiments/live/val_greedy_b0.2/summary.csv), [hybrid](docs/experiments/live/val_hybrid_b0.2/summary.csv). Per-slide results are in the corresponding directories.
+
+These preliminary validation runs show that coarse-guided selection can retain 282/287 (98.26%) of the positive-patch detections made by exhaustive fine scanning while evaluating only about 20% of fine candidates. This is relative retention, not 98.26% absolute sensitivity. Absolute patch-level recall is 80.80%. Hybrid and greedy have identical aggregate detection recall at this budget, with one fewer false positive for hybrid. An additional benefit from exploration has not been established.
+
+Each runtime is from an individual run on the RTX 4080. Timing includes model setup, WSI patch reads, inference, and (where applicable) mapping and selection, but excludes preprocessing, metric calculation, and export. Disk caching and run order can affect timing. Repeated, controlled timing trials are needed before making a general speedup claim. Patch-count savings are a cost proxy, not a measured FLOP or runtime reduction.
+
+### Important failure case
+
+In the hybrid 20% run, all 10 positive fine patches of `tumor_012` were selected but none were classified positive at threshold 0.5. For `tumor_014`, 282 of 339 positive patches were detected. The aggregate recall therefore conceals substantial slide-level variation. Selection cannot recover positives that the fine classifier misses at the chosen threshold. The next experiments should characterize this failure using validation data, investigate threshold/precision trade-offs, and measure lesion-level detection rather than treating patch recall as lesion sensitivity.
+
+## 8. Development environment
 
 | Component | Configuration |
 |---|---|
@@ -130,7 +193,7 @@ python -m pip install -r requirements.txt
 python -c "import torch; print(torch.cuda.is_available())"
 ```
 
-## 7. Reproduce the data and train
+## 9. Reproduce the experiments
 
 The following commands are for reproducing the experiment on a machine with the raw WSI files and annotations. On the existing GPU host, the data and generated manifests are already available under `D:\MetaSpot`; do not re-download or overwrite shared outputs while another experiment is running.
 
@@ -174,45 +237,88 @@ These commands generate the training input `data/manifests/patches_30slides_spli
 
 ### Model training
 
+The following training commands are for a fresh reproduction. The existing GPU host already has both best checkpoints at `results/training/coarse_v1/best.pt` and `results/training/fine_v1/best.pt`. Do not overwrite completed runs.
+
 ```powershell
 python src/data/wsi_dataset.py
 python -m src.training.train --scale coarse --smoke
-python -m src.training.train --scale coarse --epochs 10 --batch-size 32 --lr 0.0001 --pretrained --output results/training/coarse_reproduction
+python -m src.training.train --scale fine --smoke
+python -m src.training.train --scale coarse --epochs 10 --batch-size 32 --lr 0.0001 --pretrained
+python -m src.training.train --scale fine --epochs 3 --batch-size 32 --lr 0.00005 --pretrained
 ```
 
-The training command writes `history.csv` and the best-AP `best.pt` to the specified output directory, which must not already exist. ImageNet weights may be downloaded on first use. The original completed run is stored locally in `results/training/coarse_v1/`. Do not overwrite it. GPU seeds do not guarantee bitwise-identical training results across systems.
+Training writes `history.csv` and `best.pt` under `results/training/<scale>_v1/`. The output directory must not already exist. ImageNet weights may be downloaded on first use. GPU seeds do not guarantee bitwise-identical training results across systems. For additional training trials use a separate `--output` directory; the current live pipeline expects the original checkpoint paths.
 
-## 8. Repository layout
+### Validation replay
+
+Run these commands from the repository root after the trained checkpoints and split manifest are available. The following outputs already exist on the GPU host; use fresh output paths or reuse the saved results rather than overwriting them.
+
+```powershell
+python -m src.inference.predict --scale coarse --smoke
+python -m src.inference.predict --scale fine --smoke
+python -m src.inference.predict --scale coarse
+python -m src.inference.predict --scale fine
+python -m src.inference.region_mapping
+python -m src.inference.budget_selection
+python -m src.evaluation.evaluate
+```
+
+The inference scripts save validation Parquet files in `results/inference/`. The evaluation script writes aggregate and per-slide CSV files under `results/evaluation/val_v1/`. By default these commands use the validation split and refuse to overwrite existing results.
+
+### Live inference benchmark
+
+```powershell
+python -m src.inference.pipeline --strategy exhaustive
+python -m src.inference.pipeline --strategy greedy --budget 0.2
+python -m src.inference.pipeline --strategy hybrid --budget 0.2
+```
+
+Each run saves `summary.csv`, `per_slide.csv`, prediction Parquet files and `run.json` to a distinct directory under `results/pipeline/`. Use `--output-dir` with a fresh directory for additional timing repetitions. The live inference commands default to validation. Do not run the held-out test split until the model, threshold, budget, exploration strategy and evaluation protocol are finalized.
+
+## 10. Repository layout
 
 ```text
 MetaSpot/
-├── README.md
-├── requirements.txt
-├── requirements-lock.txt
-├── configs/
-│   └── slide_splits.csv
-├── src/
-│   ├── data/
-│   │   ├── annotations.py
-│   │   ├── visualize.py
-│   │   ├── tissue_mask.py
-│   │   ├── tumor_mask.py
-│   │   ├── patch_extraction.py
-│   │   ├── slide_selection.py
-│   │   ├── create_split.py
-│   │   └── wsi_dataset.py
-│   └── training/
-│       └── train.py
-└── docs/
-    ├── figures/
-    └── experiments/
-        ├── patch_statistics.csv
-        └── coarse_v1_history.csv
+|-- README.md
+|-- requirements.txt
+|-- requirements-lock.txt
+|-- configs/
+|   `-- slide_splits.csv
+|-- src/
+|   |-- data/
+|   |   |-- annotations.py
+|   |   |-- visualize.py
+|   |   |-- tissue_mask.py
+|   |   |-- tumor_mask.py
+|   |   |-- patch_extraction.py
+|   |   |-- slide_selection.py
+|   |   |-- create_split.py
+|   |   `-- wsi_dataset.py
+|   |-- training/
+|   |   `-- train.py
+|   |-- inference/
+|   |   |-- predict.py
+|   |   |-- region_mapping.py
+|   |   |-- budget_selection.py
+|   |   `-- pipeline.py
+|   `-- evaluation/
+|       `-- evaluate.py
+`-- docs/
+    |-- figures/
+    `-- experiments/
+        |-- patch_statistics.csv
+        |-- coarse_v1_history.csv
+        |-- fine_v1_history.csv
+        |-- val_replay/
+        `-- live/
+            |-- val_exhaustive_b1/
+            |-- val_greedy_b0.2/
+            `-- val_hybrid_b0.2/
 ```
 
-Raw images, generated masks, Parquet manifests, virtual environments, model weights, and runtime outputs are kept outside version control. Team members with authorized host access can reuse the data and checkpoints directly.
+Raw images, generated masks, Parquet manifests, virtual environments, model weights, and runtime outputs are kept outside version control. Selected compact experiment CSVs are tracked under `docs/experiments/`. Team members with authorized host access can reuse the data and checkpoints directly.
 
-## 9. Project progress
+## 11. Project progress
 
 - [x] GPU and remote development infrastructure
 - [x] WSI annotation parsing and visualization
@@ -222,13 +328,17 @@ Raw images, generated masks, Parquet manifests, virtual environments, model weig
 - [x] Fixed slide-level train/validation/internal-test split
 - [x] Dynamic WSI patch dataset and weighted sampler
 - [x] Initial coarse-resolution ResNet18 training
-- [ ] Fine-resolution ResNet18 training
-- [ ] Coarse-to-fine coordinate mapping and budget-aware region selection
-- [ ] Exploration strategy and small-lesion coverage analysis
-- [ ] Independent test evaluation, including lesion-level metrics and computational cost
+- [x] Initial fine-resolution ResNet18 training
+- [x] Patch inference and coarse-to-fine coordinate mapping
+- [x] Budget-aware greedy, random, and hybrid selection
+- [x] Cached validation comparison and live inference integration
+- [x] Initial live validation runtime benchmark
+- [ ] Validation threshold analysis and small-lesion failure analysis
+- [ ] Controlled repeated runtime measurements and exploration ablation
+- [ ] Lesion-level evaluation and held-out test evaluation
 - [ ] Interactive visualization interface
 
-## 10. Team
+## 12. Team
 
 | Member | Responsibilities |
 |---|---|
@@ -238,6 +348,6 @@ Raw images, generated masks, Parquet manifests, virtual environments, model weig
 
 The team responsibilities above describe the project roles; the present milestone documents the work completed so far, not individual contribution attribution.
 
-## 11. Limitations and disclaimer
+## 13. Limitations and disclaimer
 
-This is a small, selected course-project cohort, not the full CAMELYON16 benchmark. Class imbalance, positive patches concentrated on a few slides, coarse mask resolution, possible patient-level dependence, and a small internal test set limit the interpretation of the results. Full-slide lesion detection and the proposed budget-aware strategy remain unvalidated. MetaSpot is intended for educational and experimental use, not clinical diagnosis or medical decision-making.
+This is a small, selected course-project cohort, not the full CAMELYON16 benchmark. Class imbalance, positive patches concentrated on a few slides, coarse mask resolution, possible patient-level dependence, and a small internal test set limit the interpretation of the results. Budget-aware selection has preliminary patch-level validation on four slides, but lesion-level detection, threshold robustness, exploration benefit, and held-out test performance remain unvalidated. The current candidate set is limited to tissue-filtered grid patches. Live runtime comparisons are single-run development measurements and exclude preprocessing. MetaSpot is intended for educational and experimental use, not clinical diagnosis or medical decision-making.
