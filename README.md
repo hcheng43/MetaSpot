@@ -4,236 +4,231 @@
 
 Columbia University | EECS E6893 — Big Data Analytics
 
-## 1. Project Overview
+## 1. Project overview
 
-MetaSpot is a computational pathology research project designed to investigate efficient, AI-guided review of whole-slide images (WSIs) for breast cancer metastases in lymph nodes.
+MetaSpot is an academic computational pathology project investigating efficient, AI-guided review of lymph node whole-slide images (WSIs) for breast cancer metastases. The proposed system combines low-resolution screening, high-resolution analysis, and budget-aware region selection. The goal is to study the trade-off between detection sensitivity, reviewed tissue coverage, and computational cost, with particular attention to small lesions.
 
-The proposed system combines coarse-resolution screening, fine-resolution analysis, and budget-aware region selection to prioritize suspicious tissue regions while maintaining coverage of potentially overlooked small lesions.
+**Current milestone:** 30 WSIs have been preprocessed and split into training, validation, and internal test sets. The initial coarse-resolution ResNet18 classifier has completed training. Fine-resolution training and budget-aware inference are next steps; the full end-to-end detection system has not yet been evaluated.
 
-The project aims to evaluate the trade-off between lesion detection sensitivity, tissue review coverage, and computational cost.
-
-## 2. System Architecture
+## 2. System architecture
 
 ```text
 CAMELYON16 Whole-Slide Images
               |
-       Data Preprocessing
+       Data Preprocessing              [complete]
               |
-     Multi-Resolution Manifest
+     Multi-Resolution Manifest         [complete]
               |
-      Coarse Model (~5x)
+      Coarse Model (~5x)               [initial model trained]
               |
-   Budget-Aware Region Selection
+   Budget-Aware Region Selection       [planned]
               |
-       Fine Model (~20x)
+       Fine Model (~20x)               [planned]
               |
-    Evaluation & Visualization
+    Evaluation & Visualization         [planned]
 ```
 
-The data preprocessing pipeline has been implemented and tested on two pilot slides. Model training, region selection, evaluation, and interface development are planned next steps.
+Ground-truth tumor annotations are used to construct supervised labels and evaluate performance. They must not be used for inference-time region selection.
 
-## 3. Dataset
+## 3. Dataset and preprocessing
 
-The project uses the publicly available CAMELYON16 dataset, which contains digitized lymph node tissue slides and expert annotations of metastatic breast cancer regions.
+The project uses the publicly available [CAMELYON16 dataset](https://camelyon16.grand-challenge.org/). Raw data are hosted at `s3://camelyon-dataset/CAMELYON16/` and are excluded from Git.
 
-Current pilot dataset:
+The current experimental cohort is a subset of the labeled CAMELYON16 training data: `normal_001`–`normal_015`, `tumor_001`–`tumor_014`, and `tumor_091`. It contains 15 normal and 15 tumor WSIs, occupying approximately 51.56 GiB of raw TIFF storage. The official challenge test set has not been used.
 
-| Slide | Type |
+The preprocessing pipeline supports automatic slide discovery, selected-slide processing, OpenSlide region reading, XML polygon parsing (including exclusions), tissue and tumor masks, and multi-resolution patch metadata generation. It stores patch coordinates and labels in Parquet rather than exporting individual patch images.
+
+| Parameter | Configuration |
 |---|---|
-| tumor_091 | Tumor |
-| normal_001 | Normal |
+| Patch size | 256 × 256 pixels |
+| Tissue mask downsample | 32× for the current cohort |
+| Minimum tissue coverage | 20% |
+| Coarse target resolution | 2.0 µm/pixel (~5×) |
+| Fine target resolution | 0.5 µm/pixel (~20×) |
+| Positive patch label | Nonzero overlap with rasterized tumor mask |
 
-Dataset source: https://camelyon16.grand-challenge.org/
+### Dataset expansion and validation
 
-AWS S3 bucket: `s3://camelyon-dataset/CAMELYON16/`
+| Stage | WSIs | Patches |
+|---|---:|---:|
+| Initial pilot | 2 | 6,827 |
+| Batch processing test | 10 | 58,211 |
+| Current cohort | 30 | 202,782 |
 
-Raw whole-slide images are not included in this repository.
+The batch preprocessing regression test reproduced all 6,827 original patch records exactly. The expanded 30-slide manifest preserved all 58,211 records from the 10-slide dataset, contained no duplicate patch IDs, and included both coarse and fine positive patches for every tumor slide. All 90 sampled image reads succeeded. For the 15 tumor slides, mean annotated tumor-pixel retention by the tissue mask was approximately 99.90%, with a minimum of 98.87%. Retention is measured at the mask resolution and is not lesion-level detection sensitivity.
 
-## 4. Data Preprocessing Pipeline
+| Scale | Negative | Positive | Total |
+|---|---:|---:|---:|
+| Coarse | 12,529 | 501 | 13,030 |
+| Fine | 184,044 | 5,708 | 189,752 |
+| **Total** | **196,573** | **6,209** | **202,782** |
 
-The implemented preprocessing pipeline includes:
+Positive patches represent approximately 3.06% of the manifest and are concentrated in a few tumor slides.
 
-- Whole-slide image reading using OpenSlide.
-- Multi-resolution pyramid inspection and coordinate mapping.
-- XML polygon annotation parsing.
-- Tumor and exclusion region processing.
-- Tissue mask generation using image processing techniques.
-- Ground-truth tumor mask generation.
-- Multi-resolution patch coordinate extraction.
-- Tissue coverage filtering and patch label generation.
-- Parquet-based patch manifest construction.
+### Pilot visualizations
 
-Image patches are represented by metadata rather than individually stored image files, allowing subsequent model training to load patches directly from the original whole-slide images.
+| Original WSI | Tumor annotation overlay |
+|---|---|
+| ![Original WSI](docs/figures/tumor_091_thumbnail.png) | ![Annotation overlay](docs/figures/tumor_091_overlay.png) |
 
-Ground-truth tumor annotations are used for supervised labels and evaluation, not for inference-time region selection.
+| Tissue masks | Tumor masks |
+|---|---|
+| ![Tumor slide tissue mask](docs/figures/tumor_091_tissue_preview.png) | ![Tumor slide tumor mask](docs/figures/tumor_091_tumor_mask_preview.png) |
+| ![Normal slide tissue mask](docs/figures/normal_001_tissue_preview.png) | ![Normal slide tumor mask](docs/figures/normal_001_tumor_mask_preview.png) |
 
-## 5. Preprocessing Results
+Initial pilot statistics: [patch_statistics.csv](docs/experiments/patch_statistics.csv).
 
-### Original Whole-Slide Image
+## 4. Fixed dataset split
 
-![Original WSI](docs/figures/tumor_091_thumbnail.png)
+The [slide-level split configuration](configs/slide_splits.csv) is shared by both model resolutions. Previously used pilot and batch-test slides are assigned to training. The split was selected using slide labels and patch distributions, not model predictions.
 
-### Tumor Annotation Visualization
+| Split | Normal | Tumor | WSIs | Coarse patches | Fine patches | All patches |
+|---|---:|---:|---:|---:|---:|---:|
+| Training | 10 | 10 | 20 | 8,653 | 125,497 | 134,150 |
+| Validation | 2 | 2 | 4 | 1,422 | 21,026 | 22,448 |
+| Internal test | 3 | 3 | 6 | 2,955 | 43,229 | 46,184 |
+| **Total** | **15** | **15** | **30** | **13,030** | **189,752** | **202,782** |
 
-![Tumor Annotation Overlay](docs/figures/tumor_091_overlay.png)
+No slide overlaps between splits. Patient-level independence has not been established. The internal test set is reserved for evaluation after model and inference choices are finalized.
 
-### Tissue Mask — Tumor Slide
+## 5. Initial coarse model
 
-![Tumor Tissue Mask](docs/figures/tumor_091_tissue_preview.png)
+The current classifier is a binary ResNet18 trained on coarse patches. The PyTorch dataset dynamically reads WSI regions using OpenSlide and applies ImageNet normalization. Training uses inverse-frequency weighted random sampling with replacement; validation uses the original class distribution. The training script supports CUDA mixed precision, AdamW, and checkpoint selection by validation average precision (AP).
 
-### Tissue Mask — Normal Slide
+Initial run configuration: ImageNet initialization, batch size 32, learning rate `1e-4`, 10 epochs, random seed 42, single-process data loading, and cross-entropy loss.
 
-![Normal Tissue Mask](docs/figures/normal_001_tissue_preview.png)
+| Metric | Best validation-AP checkpoint |
+|---|---:|
+| Best epoch | 2 of 10 |
+| Training loss | 0.004219 |
+| Validation loss | 0.056402 |
+| Validation AP | **0.763495** |
+| Validation ROC-AUC | **0.940445** |
+| Peak allocated GPU memory | 0.672 GiB |
 
-### Ground-Truth Tumor Mask
+The complete training log is available in [coarse_v1_history.csv](docs/experiments/coarse_v1_history.csv). Validation AP declined to 0.3250 at epoch 10, suggesting training instability or overfitting. The selected checkpoint is the best-validation-AP model rather than the last epoch. These are patch-level validation metrics from four slides, not independent test results or clinical validation.
 
-![Tumor Mask](docs/figures/tumor_091_tumor_mask_preview.png)
-
-### Normal Slide Mask Verification
-
-![Normal Mask](docs/figures/normal_001_tumor_mask_preview.png)
-
-## 6. Pilot Patch Statistics
-
-| Slide | Resolution | Negative | Positive | Total |
-|---|---|---:|---:|---:|
-| normal_001 | Coarse | 157 | 0 | 157 |
-| normal_001 | Fine | 2,214 | 0 | 2,214 |
-| tumor_091 | Coarse | 255 | 31 | 286 |
-| tumor_091 | Fine | 3,885 | 285 | 4,170 |
-| **Total** | | **6,511** | **316** | **6,827** |
-
-- Coarse patches: 443
-- Fine patches: 6,384
-- Positive patch ratio: 4.63%
-- Patch size: 256 × 256 pixels
-- Minimum tissue coverage: 20%
-- Annotated tumor mask retention on the pilot tumor slide: 100% at the current mask resolution
-
-Detailed statistics are available in `docs/experiments/patch_statistics.csv`.
-
-These results validate the initial preprocessing workflow and do not represent model performance or clinical validation.
-
-## 7. Development Environment
+## 6. Development environment
 
 | Component | Configuration |
 |---|---|
-| Operating System | Windows 11 |
+| OS | Windows 11 |
 | Python | 3.12.16 |
-| GPU | NVIDIA GeForce RTX 4080 |
-| GPU Memory | 16 GB |
-| PyTorch | 2.11.0 |
-| CUDA | 12.8 |
-| WSI Processing | OpenSlide |
-| Image Processing | OpenCV |
-| Data Processing | NumPy, Pandas |
-| Metadata Storage | Apache Parquet |
-| Visualization | Matplotlib |
-| Remote Development | Tailscale, SSH, VS Code |
+| GPU | NVIDIA GeForce RTX 4080 (16 GB VRAM) |
+| PyTorch / torchvision | 2.11.0+cu128 / 0.26.0+cu128 |
+| WSI processing | OpenSlide, OpenCV |
+| Metadata | Pandas, Apache Parquet |
+| Evaluation | scikit-learn |
+| Remote development | Tailscale, SSH, VS Code |
 
-## 8. Installation
-
-The current dependency configuration targets a Windows-based NVIDIA CUDA environment.
-
-```bash
-python -m venv .venv
-```
-
-Activate the environment on Windows PowerShell:
+The checked-in requirements target a Windows CUDA environment. Use the existing shared environment on the GPU host if available. On a new Windows CUDA environment, run from the repository root:
 
 ```powershell
+python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-```
-
-Install dependencies:
-
-```bash
 python -m pip install -r requirements.txt
-```
-
-Verify GPU availability:
-
-```bash
 python -c "import torch; print(torch.cuda.is_available())"
 ```
 
-Non-CUDA platforms may require an alternative PyTorch installation.
+## 7. Reproduce the data and train
 
-## 9. Running the Preprocessing Pipeline
+The following commands are for reproducing the experiment on a machine with the raw WSI files and annotations. On the existing GPU host, the data and generated manifests are already available under `D:\MetaSpot`; do not re-download or overwrite shared outputs while another experiment is running.
 
-Run the following commands from the repository root.
+### Acquire the cohort (only if missing)
 
-### Download Pilot Data
-
-```bash
-aws s3 cp s3://camelyon-dataset/CAMELYON16/images/tumor_091.tif data/raw/tumor_091.tif --no-sign-request --region us-west-2
-
-aws s3 cp s3://camelyon-dataset/CAMELYON16/images/normal_001.tif data/raw/normal_001.tif --no-sign-request --region us-west-2
-
-aws s3 cp s3://camelyon-dataset/CAMELYON16/annotations/tumor_091.xml data/annotations/tumor_091.xml --no-sign-request --region us-west-2
+```powershell
+New-Item -ItemType Directory -Force data/raw, data/annotations | Out-Null
+$bucket = 's3://camelyon-dataset/CAMELYON16'
+foreach ($i in 1..15) {
+    $id = 'normal_{0:D3}' -f $i
+    if (-not (Test-Path "data/raw/$id.tif")) {
+        aws s3 cp "$bucket/images/$id.tif" "data/raw/$id.tif" --no-sign-request --region us-west-2
+        if ($LASTEXITCODE -ne 0) { throw "Download failed: $id" }
+    }
+}
+foreach ($i in ((1..14) + @(91))) {
+    $id = 'tumor_{0:D3}' -f $i
+    if (-not (Test-Path "data/raw/$id.tif")) {
+        aws s3 cp "$bucket/images/$id.tif" "data/raw/$id.tif" --no-sign-request --region us-west-2
+        if ($LASTEXITCODE -ne 0) { throw "Download failed: $id" }
+    }
+    if (-not (Test-Path "data/annotations/$id.xml")) {
+        aws s3 cp "$bucket/annotations/$id.xml" "data/annotations/$id.xml" --no-sign-request --region us-west-2
+        if ($LASTEXITCODE -ne 0) { throw "Annotation download failed: $id" }
+    }
+}
 ```
 
-Create the required local data and output directories before running the pipeline.
+Check file integrity before using any previously downloaded files.
 
-### Generate Preprocessing Results
+### Preprocessing and split
 
-```bash
-python src/data/visualize.py
+```powershell
 python src/data/tissue_mask.py
 python src/data/tumor_mask.py
-python src/data/patch_extraction.py
+python src/data/patch_extraction.py --output data/manifests/patches_30slides.parquet
+python src/data/create_split.py
 ```
 
-The generated patch manifest is stored at:
+These commands generate the training input `data/manifests/patches_30slides_split.parquet`. The shared GPU host already contains the verified manifest.
 
-```text
-data/manifests/patches.parquet
+### Model training
+
+```powershell
+python src/data/wsi_dataset.py
+python -m src.training.train --scale coarse --smoke
+python -m src.training.train --scale coarse --epochs 10 --batch-size 32 --lr 0.0001 --pretrained --output results/training/coarse_reproduction
 ```
 
-## 10. Repository Structure
+The training command writes `history.csv` and the best-AP `best.pt` to the specified output directory, which must not already exist. ImageNet weights may be downloaded on first use. The original completed run is stored locally in `results/training/coarse_v1/`. Do not overwrite it. GPU seeds do not guarantee bitwise-identical training results across systems.
+
+## 8. Repository layout
 
 ```text
 MetaSpot/
 ├── README.md
 ├── requirements.txt
 ├── requirements-lock.txt
-├── .gitignore
+├── configs/
+│   └── slide_splits.csv
 ├── src/
-│   └── data/
-│       ├── annotations.py
-│       ├── visualize.py
-│       ├── tissue_mask.py
-│       ├── tumor_mask.py
-│       └── patch_extraction.py
+│   ├── data/
+│   │   ├── annotations.py
+│   │   ├── visualize.py
+│   │   ├── tissue_mask.py
+│   │   ├── tumor_mask.py
+│   │   ├── patch_extraction.py
+│   │   ├── slide_selection.py
+│   │   ├── create_split.py
+│   │   └── wsi_dataset.py
+│   └── training/
+│       └── train.py
 └── docs/
     ├── figures/
     └── experiments/
-        └── patch_statistics.csv
+        ├── patch_statistics.csv
+        └── coarse_v1_history.csv
 ```
 
-Raw datasets, generated masks, local Python environments, model checkpoints, and runtime logs are excluded from version control.
+Raw images, generated masks, Parquet manifests, virtual environments, model weights, and runtime outputs are kept outside version control. Team members with authorized host access can reuse the data and checkpoints directly.
 
-## 11. Project Progress
+## 9. Project progress
 
-- [x] GPU development environment
-- [x] Remote development infrastructure
-- [x] Pilot dataset acquisition
-- [x] Whole-slide image processing
-- [x] Annotation parsing and visualization
-- [x] Tissue mask generation
-- [x] Tumor mask generation
-- [x] Multi-resolution patch extraction
-- [x] Parquet manifest generation
-- [ ] Dataset expansion and independent data splitting
-- [ ] Coarse-resolution ResNet18 model
-- [ ] Fine-resolution ResNet18 model
-- [ ] Suspicion-based region selection
-- [ ] Exploration-based region selection
-- [ ] Budget-aware evaluation
-- [ ] Small-lesion sensitivity and FROC analysis
+- [x] GPU and remote development infrastructure
+- [x] WSI annotation parsing and visualization
+- [x] Tissue and tumor mask generation
+- [x] Batch multi-resolution patch manifest generation
+- [x] 30-slide dataset expansion and data quality checks
+- [x] Fixed slide-level train/validation/internal-test split
+- [x] Dynamic WSI patch dataset and weighted sampler
+- [x] Initial coarse-resolution ResNet18 training
+- [ ] Fine-resolution ResNet18 training
+- [ ] Coarse-to-fine coordinate mapping and budget-aware region selection
+- [ ] Exploration strategy and small-lesion coverage analysis
+- [ ] Independent test evaluation, including lesion-level metrics and computational cost
 - [ ] Interactive visualization interface
 
-## 12. Team Members
+## 10. Team
 
 | Member | Responsibilities |
 |---|---|
@@ -241,6 +236,8 @@ Raw datasets, generated masks, local Python environments, model checkpoints, and
 | Saha Dev Shanmugam | Model development and experimental evaluation |
 | Yibo Yu | System integration and interactive visualization |
 
-## 13. Disclaimer
+The team responsibilities above describe the project roles; the present milestone documents the work completed so far, not individual contribution attribution.
 
-MetaSpot is an academic research project developed for educational and experimental purposes. It is not intended for clinical diagnosis or medical decision-making.
+## 11. Limitations and disclaimer
+
+This is a small, selected course-project cohort, not the full CAMELYON16 benchmark. Class imbalance, positive patches concentrated on a few slides, coarse mask resolution, possible patient-level dependence, and a small internal test set limit the interpretation of the results. Full-slide lesion detection and the proposed budget-aware strategy remain unvalidated. MetaSpot is intended for educational and experimental use, not clinical diagnosis or medical decision-making.
