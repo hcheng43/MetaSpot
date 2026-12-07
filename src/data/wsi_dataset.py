@@ -1,4 +1,4 @@
-﻿from pathlib import Path
+from pathlib import Path
 from collections import OrderedDict
 
 import pandas as pd
@@ -16,8 +16,12 @@ MANIFEST = ROOT / "data/manifests/patches_30slides_split.parquet"
 
 class WSIPatchDataset(Dataset):
 
-    def __init__(self, split="train", scale="coarse", transform=None):
-        df = pd.read_parquet(MANIFEST)
+    def __init__(self, split="train", scale="coarse", transform=None, manifest=None):
+        self.manifest_path = Path(manifest).resolve() if manifest is not None else MANIFEST
+        df = pd.read_parquet(
+            self.manifest_path,
+            filters=[("split", "==", split), ("scale", "==", scale)]
+        )
 
         self.df = df[
             (df["split"] == split) &

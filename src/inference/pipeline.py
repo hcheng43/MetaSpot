@@ -8,13 +8,15 @@ Use the validation split while developing the inference strategy.
 import argparse
 import json
 import time
+import threading
+import psutil
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import torch
 
-from src.data.wsi_dataset import WSIPatchDataset
+from src.data.wsi_dataset import WSIPatchDataset, MANIFEST
 from src.inference.predict import load_model, score_patches, METADATA
 from src.inference.region_mapping import map_regions
 from src.inference.budget_selection import select_patches
@@ -30,7 +32,9 @@ def timed(fn, device):
     return result, time.perf_counter() - start
 
 
-def run_pipeline(split, strategy, budget, exploration, seed, batch_size, device):
+def run_pipeline(split, strategy, budget, exploration, seed, batch_size, device,
+                 manifest=MANIFEST, coarse_checkpoint=None,
+                 fine_checkpoint=None, workers=0):
     timings = dict(coarse_setup_s=0.0, coarse_inference_s=0.0,
                    fine_setup_s=0.0, mapping_selection_s=0.0,
                    fine_inference_s=0.0)
@@ -42,14 +46,18 @@ def run_pipeline(split, strategy, budget, exploration, seed, batch_size, device)
     start = time.perf_counter()
     try:
         def setup(scale):
-            path = ROOT / 'results/training' / f'{scale}_v1' / 'best.pt'
+            path = coarse_checkpoint if scale == 'coarse' else fine_checkpoint
+            path = path or ROOT / 'results/training' / f'{scale}_v1' / 'best.pt'
             model, transform = load_model(scale, path, device)
-            return model, WSIPatchDataset(split=split, scale=scale, transform=transform)
+            return model, WSIPatchDataset(
+                split=split, scale=scale,
+                transform=transform, manifest=manifest
+            )
 
         if strategy != 'exhaustive':
             (coarse_model, coarse_data), timings['coarse_setup_s'] = timed(lambda: setup('coarse'), device)
             coarse_scores, timings['coarse_inference_s'] = timed(
-                lambda: score_patches(coarse_model, coarse_data, device, batch_size=batch_size), device)
+                lambda: score_patches(coarse_model, coarse_data, device, batch_size=batch_size, workers=workers), device)
             coarse_data.close()
             coarse_data = None
             coarse_model = None
@@ -82,7 +90,7 @@ def run_pipeline(split, strategy, budget, exploration, seed, batch_size, device)
         # This is the only fine-model inference call: unselected patches are not read.
         fine_scores, timings['fine_inference_s'] = timed(
             lambda: score_patches(fine_model, fine_data, device, indices=indices,
-                                  batch_size=batch_size), device)
+                                  batch_size=batch_size, workers=workers), device)
         if set(fine_scores.patch_id) != set(fine_data.df.iloc[indices].patch_id) or not fine_scores.patch_id.is_unique:
             raise RuntimeError('Fine predictions do not match selected IDs')
         torch.cuda.synchronize(device)
@@ -143,7 +151,27 @@ def main():
     p.add_argument('--threshold', type=float, default=0.5)
     p.add_argument('--batch-size', type=int, default=32)
     p.add_argument('--output-dir', type=Path)
+    p.add_argument('--manifest', type=Path, default=MANIFEST)
+    p.add_argument('--coarse-checkpoint', type=Path)
+    p.add_argument('--fine-checkpoint', type=Path)
+    p.add_argument('--workers', type=int, default=0)
+    p.add_argument('--cpu-threads', type=int, default=None)
     args = p.parse_args()
+
+    if args.workers < 0:
+        p.error('workers must be nonnegative')
+
+    if args.cpu_threads is not None:
+        if args.cpu_threads < 1:
+            p.error('cpu-threads must be positive')
+        torch.set_num_threads(args.cpu_threads)
+        torch.set_num_interop_threads(1)
+
+    if args.manifest.resolve() != MANIFEST.resolve():
+        if args.fine_checkpoint is None or args.output_dir is None:
+            p.error('Custom manifest requires explicit checkpoint and output')
+        if args.strategy != 'exhaustive' and args.coarse_checkpoint is None:
+            p.error('Guided inference requires a coarse checkpoint')
     if not (0 < args.budget <= 1 and 0 <= args.exploration <= 1 and 0 < args.threshold <= 1 and args.seed >= 0 and args.batch_size >= 1):
         p.error('Invalid experiment configuration')
     if args.strategy == 'exhaustive':
@@ -157,13 +185,61 @@ def main():
         raise FileExistsError(f'Output already exists: {out}; choose another --output-dir')
     device = torch.device('cuda')
     print(f'LIVE inference | {args.split} | {args.strategy} | budget {args.budget:.1%} | {torch.cuda.get_device_name(0)}', flush=True)
-    coarse, fine, selection, truth, timing = run_pipeline(
-        args.split, args.strategy, args.budget, args.exploration, args.seed, args.batch_size, device)
+    process = psutil.Process()
+    stop_monitor = threading.Event()
+    peak_rss = [0]
+
+    def sample_memory():
+        while not stop_monitor.is_set():
+            processes = [process] + process.children(recursive=True)
+            rss = 0
+
+            for proc in processes:
+                try:
+                    rss += proc.memory_info().rss
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    pass
+
+            peak_rss[0] = max(peak_rss[0], rss)
+            stop_monitor.wait(0.25)
+
+    torch.cuda.reset_peak_memory_stats(device)
+
+    monitor = threading.Thread(target=sample_memory, daemon=True)
+    monitor.start()
+
+    try:
+        coarse, fine, selection, truth, timing = run_pipeline(
+            args.split, args.strategy, args.budget,
+            args.exploration, args.seed, args.batch_size, device,
+            manifest=args.manifest,
+            coarse_checkpoint=args.coarse_checkpoint,
+            fine_checkpoint=args.fine_checkpoint,
+            workers=args.workers
+        )
+    finally:
+        stop_monitor.set()
+        monitor.join()
+
+    timing['peak_gpu_allocated_gib'] = (
+        torch.cuda.max_memory_allocated(device) / 2**30
+    )
+
+    timing['peak_gpu_reserved_gib'] = (
+        torch.cuda.max_memory_reserved(device) / 2**30
+    )
+
+    timing['peak_process_tree_rss_gib'] = peak_rss[0] / 2**30
     summary, per_slide = evaluate_live(truth, fine, coarse, args.threshold)
     config = dict(split=args.split, strategy=args.strategy, budget=args.budget,
                   seed=args.seed, exploration_fraction=args.exploration,
                   fine_score_threshold=args.threshold, batch_size=args.batch_size,
-                  gpu=torch.cuda.get_device_name(0))
+                  gpu=torch.cuda.get_device_name(0),
+                  workers=args.workers,
+                  cpu_threads=torch.get_num_threads(),
+                  manifest=str(args.manifest),
+                  coarse_checkpoint=str(args.coarse_checkpoint),
+                  fine_checkpoint=str(args.fine_checkpoint))
     for key, value in config.items():
         summary[key] = value
         per_slide[key] = value

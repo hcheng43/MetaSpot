@@ -31,3 +31,6 @@ PyYAML==6.0.4
 
 # Dataset Download
 awscli==1.46.3
+
+# Runtime memory monitoring
+psutil==7.2.2

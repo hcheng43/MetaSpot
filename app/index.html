@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#10191f">
+  <meta name="description" content="MetaSpot — an interactive research prototype for AI-guided pathology slide review. Live model inference and actual held-out experiment results.">
+  <title>MetaSpot · Slide review</title>
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <script>
+    // Apply the saved theme before paint; dark is the default for new visitors.
+    try {
+      document.documentElement.dataset.theme = localStorage.getItem('metaspot-theme') === 'light' ? 'light' : 'dark';
+    } catch { document.documentElement.dataset.theme = 'dark'; }
+    document.querySelector('meta[name="theme-color"]').content = document.documentElement.dataset.theme === 'dark' ? '#10191f' : '#f5f7f9';
+  </script>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="theme.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to workspace</a>
+  <div id="app"></div>
+  <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

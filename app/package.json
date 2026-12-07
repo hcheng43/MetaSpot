@@ -1,0 +1,1 @@
+{"name":"metaspot-review-v2","version":"2.1.0","private":true,"type":"module","scripts":{"start":"python server.py --root ..","test":"node --test tests/*.test.mjs","check":"node --check app.js && node --check data.js"}}

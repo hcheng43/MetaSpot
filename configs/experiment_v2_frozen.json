@@ -1,0 +1,43 @@
+{
+  "version": "v2",
+  "primary_strategy": "greedy",
+  "primary_C": 0.5,
+  "primary_B": 0.05,
+  "primary_size_groups": [
+    "small",
+    "very_small"
+  ],
+  "primary_review_threshold": null,
+  "secondary_patch_threshold": 0.95,
+  "hybrid_exploration": 0.2,
+  "seed": 42,
+  "compute_budgets": [
+    0.05,
+    0.1,
+    0.2,
+    0.25,
+    0.3,
+    0.5,
+    1.0
+  ],
+  "review_budgets": [
+    0.01,
+    0.05,
+    0.1
+  ],
+  "manifest": "data/manifests/patches_180slides_split.parquet",
+  "coarse_checkpoint": "results/training/coarse_v2_optimized/best.pt",
+  "fine_checkpoint": "results/training/fine_v2_optimized/best.pt",
+  "patient_level_independence_verified": false,
+  "sha256": {
+    "data/manifests/patches_180slides_split.parquet": "6606e15c01a6c770e27af933f62e5b607a4f88d8d268053bef63979620909cb9",
+    "results/training/coarse_v2_optimized/best.pt": "5b4b64dfdbffe461a327d27d1ccd9052bfac8281f66edb91f5d7618f78a73293",
+    "results/training/fine_v2_optimized/best.pt": "f5bccacb7514466c747c9fe0f0c0a7768364fb1b30e4b6fd6787f3a79cde32b0",
+    "configs/slide_splits_180.csv": "57ce23b9fb442a89fb2359d553f68122f483146cca1d29eb0f3ae1817f7f30c0",
+    "src/inference/predict.py": "e958a762f1d6437e233ae8634d0a7bbc644f3da1bb2456eda249d1e6fddb0165",
+    "src/inference/region_mapping.py": "9d13e5939385c2880d84abd7696711291d1d4f3c9f9c7787a294d466984f5d65",
+    "src/inference/budget_selection.py": "8a4bfb872230f24611bcc9540a0f62e344230681531f8d728f60189cd9986f38",
+    "src/evaluation/review_budget.py": "9178556e2a61b49f87bdd1054f1cb777ce2fcf21ac167e7102e59292018533d8",
+    "src/evaluation/lesion_size_sweep.py": "520fc41632827c82912294becb297e5671d2e2d79eb12a89a23fd9e29b3339cc"
+  }
+}

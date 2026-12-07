@@ -1,0 +1,20 @@
+{
+  "platform": "Windows-11-10.0.26300-SP0",
+  "python": "3.12.16",
+  "gpu": "NVIDIA GeForce RTX 4080",
+  "cuda": "12.8",
+  "packages": {
+    "torch": "2.11.0+cu128",
+    "torchvision": "0.26.0+cu128",
+    "numpy": "2.5.4",
+    "pandas": "3.1.2",
+    "pyarrow": "26.0.1",
+    "openslide-python": "1.4.7",
+    "openslide-bin": "4.0.1.2",
+    "opencv-python": "5.1.0.95",
+    "scikit-learn": "1.9.1",
+    "matplotlib": "3.11.2",
+    "psutil": "7.2.2",
+    "Pillow": "13.0.0"
+  }
+}

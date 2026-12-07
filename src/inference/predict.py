@@ -12,7 +12,7 @@ import torch
 from torch.utils.data import DataLoader, Subset
 from torchvision import transforms
 
-from src.data.wsi_dataset import WSIPatchDataset
+from src.data.wsi_dataset import WSIPatchDataset, MANIFEST
 from src.training.train import make_model
 
 
@@ -41,7 +41,7 @@ def load_model(scale, checkpoint_path, device):
     return model, transform
 
 
-def score_patches(model, dataset, device, indices=None, batch_size=32):
+def score_patches(model, dataset, device, indices=None, batch_size=32, workers=0):
     """Score all patches or only selected positional indices, preserving order."""
     if indices is None:
         indices = list(range(len(dataset)))
@@ -55,7 +55,7 @@ def score_patches(model, dataset, device, indices=None, batch_size=32):
     if not metadata["patch_id"].is_unique:
         raise ValueError("Duplicate patch IDs")
     loader = DataLoader(Subset(dataset, indices), batch_size=batch_size,
-                        shuffle=False, num_workers=0, pin_memory=True)
+                        shuffle=False, num_workers=workers, pin_memory=True)
     chunks = []
     model.eval()
     with torch.inference_mode():
@@ -84,7 +84,30 @@ def main():
     parser.add_argument("--checkpoint", type=Path)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--smoke", action="store_true", help="Score at most 64 patches; do not save")
+    parser.add_argument("--manifest", type=Path, default=MANIFEST)
+    parser.add_argument("--workers", type=int, default=0)
+    parser.add_argument("--cpu-threads", type=int, default=None)
     args = parser.parse_args()
+
+    if args.workers < 0:
+        parser.error("workers must be nonnegative")
+
+    if args.cpu_threads is not None:
+        if args.cpu_threads < 1:
+            parser.error("cpu-threads must be positive")
+        torch.set_num_threads(args.cpu_threads)
+        torch.set_num_interop_threads(1)
+
+    if not args.manifest.is_file():
+        parser.error("Manifest not found")
+
+    if args.manifest.resolve() != MANIFEST.resolve():
+        if args.checkpoint is None or args.output is None:
+            parser.error("Custom manifest requires explicit checkpoint and output")
+
+    print("Manifest:", args.manifest.resolve(), flush=True)
+    print("Workers:", args.workers, flush=True)
+    print("CPU threads:", torch.get_num_threads(), flush=True)
     if args.batch_size < 1:
         parser.error("Batch size must be positive")
     if not torch.cuda.is_available():
@@ -97,11 +120,11 @@ def main():
     if not args.smoke and output.exists():
         raise FileExistsError(f"Output already exists: {output}. Use --output for another run.")
     model, transform = load_model(args.scale, checkpoint, device)
-    dataset = WSIPatchDataset(split=args.split, scale=args.scale, transform=transform)
+    dataset = WSIPatchDataset(split=args.split, scale=args.scale, transform=transform, manifest=args.manifest)
     try:
         indices = range(min(64, len(dataset))) if args.smoke else None
         print(f"GPU: {torch.cuda.get_device_name(0)} | split: {args.split} | scale: {args.scale}")
-        results = score_patches(model, dataset, device, indices, args.batch_size)
+        results = score_patches(model, dataset, device, indices, args.batch_size, workers=args.workers)
         print(f"Scored patches: {len(results)}")
         print(f"Score range: {results.tumor_score.min():.6f} to {results.tumor_score.max():.6f}")
         if args.smoke:

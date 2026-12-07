@@ -1,0 +1,11 @@
+
+# MetaSpot V2: preserve experiment artifact bytes
+docs/experiments/v2/** -text whitespace=cr-at-eol
+docs/experiments/v2/evaluation/figures/*.svg -text whitespace=cr-at-eol,-blank-at-eol
+configs/experiment_v2_frozen.json -text whitespace=cr-at-eol
+configs/slide_splits_180.csv -text whitespace=cr-at-eol
+src/inference/predict.py -text whitespace=cr-at-eol
+src/inference/region_mapping.py -text whitespace=cr-at-eol
+src/inference/budget_selection.py -text whitespace=cr-at-eol
+src/evaluation/review_budget.py -text whitespace=cr-at-eol
+src/evaluation/lesion_size_sweep.py -text whitespace=cr-at-eol

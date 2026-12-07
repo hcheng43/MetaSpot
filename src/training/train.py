@@ -13,7 +13,7 @@ from sklearn.metrics import average_precision_score, roc_auc_score
 from torch.utils.data import DataLoader, Subset
 from torchvision.models import resnet18, ResNet18_Weights
 
-from src.data.wsi_dataset import WSIPatchDataset
+from src.data.wsi_dataset import WSIPatchDataset, MANIFEST
 
 
 def make_model(pretrained):
@@ -93,7 +93,35 @@ def main():
     p.add_argument("--pretrained", action="store_true", help="Use ImageNet weights (may download once)")
     p.add_argument("--smoke", action="store_true", help="Only two train batches and small validation; no checkpoints")
     p.add_argument("--output", type=Path, default=None)
+    p.add_argument("--manifest", type=Path, default=MANIFEST)
+    p.add_argument("--samples-per-epoch", type=int, default=None)
+    p.add_argument("--cpu-threads", type=int, default=None)
+    p.add_argument("--val-workers", type=int, default=None)
     args = p.parse_args()
+
+    if args.cpu_threads is not None:
+        if args.cpu_threads < 1:
+            p.error("cpu-threads must be positive")
+        torch.set_num_threads(args.cpu_threads)
+        torch.set_num_interop_threads(1)
+
+    if args.val_workers is not None and args.val_workers < 0:
+        p.error("val-workers must be nonnegative")
+
+    print("CPU threads:", torch.get_num_threads(), flush=True)
+    print("Interop threads:", torch.get_num_interop_threads(), flush=True)
+    print("Training workers:", args.workers, flush=True)
+
+    if args.samples_per_epoch is not None and args.samples_per_epoch < 1:
+        p.error("samples-per-epoch must be positive")
+
+    if not args.manifest.is_file():
+        p.error(f"Manifest not found: {args.manifest}")
+
+    if not args.smoke and args.manifest.resolve() != MANIFEST.resolve() and args.output is None:
+        p.error("Custom manifest requires an explicit --output directory")
+
+    print("Manifest:", args.manifest.resolve(), flush=True)
     if args.epochs < 1 or args.batch_size < 1 or args.lr <= 0 or args.workers < 0:
         p.error("Invalid training configuration")
     if not torch.cuda.is_available():
@@ -104,8 +132,8 @@ def main():
     device = torch.device("cuda")
     print("GPU:", torch.cuda.get_device_name(0), flush=True)
 
-    train_data = WSIPatchDataset(split="train", scale=args.scale)
-    val_data = WSIPatchDataset(split="val", scale=args.scale)
+    train_data = WSIPatchDataset(split="train", scale=args.scale, manifest=args.manifest)
+    val_data = WSIPatchDataset(split="val", scale=args.scale, manifest=args.manifest)
     try:
         print("Scale:", args.scale)
         print("Train patches:", len(train_data), "classes:", torch.bincount(train_data.labels, minlength=2).tolist())
@@ -113,11 +141,26 @@ def main():
         if args.smoke:
             print("SMOKE TEST ONLY: small balanced validation subset; no performance claims or checkpoints.")
         val_subset = smoke_validation_subset(val_data, args.batch_size) if args.smoke else val_data
-        sampler = train_data.make_sampler(num_samples=2 * args.batch_size if args.smoke else len(train_data))
+        samples = (
+            2 * args.batch_size if args.smoke
+            else args.samples_per_epoch or len(train_data)
+        )
+        print("Training samples per epoch:", samples, flush=True)
+        sampler = train_data.make_sampler(num_samples=samples)
         loader_args = dict(batch_size=args.batch_size, num_workers=args.workers, pin_memory=True,
                            persistent_workers=args.workers > 0)
         train_loader = DataLoader(train_data, sampler=sampler, **loader_args)
-        val_loader = DataLoader(val_subset, shuffle=False, **loader_args)
+        val_loader_args = dict(loader_args)
+
+        if args.val_workers is not None:
+            val_loader_args["num_workers"] = args.val_workers
+            val_loader_args["persistent_workers"] = False
+
+        val_loader = DataLoader(
+            val_subset,
+            shuffle=False,
+            **val_loader_args
+        )
         model = make_model(args.pretrained).to(device)
         criterion = torch.nn.CrossEntropyLoss()
         optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
@@ -151,6 +194,10 @@ def main():
                 checkpoint = {
                     "model_state_dict": model.state_dict(),
                     "architecture": "resnet18",
+                    "manifest_name": args.manifest.name,
+                    "train_samples_per_epoch": samples,
+                    "train_patch_count": len(train_data),
+                    "val_patch_count": len(val_data),
                     "scale": args.scale,
                     "epoch": epoch,
                     "metrics": metrics,
