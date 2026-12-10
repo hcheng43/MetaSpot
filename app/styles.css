@@ -28,3 +28,90 @@ dialog{border:1px solid var(--line);border-radius:14px;padding:0;width:min(520px
 @media(max-width:740px){.figures-grid,.native-body{grid-template-columns:1fr}.region-list{display:block;max-height:300px}.region-card{display:flex}.analysis-controls>div{margin-left:0}}
 
 .library-toolbar{flex-wrap:wrap;justify-content:flex-start}.library-toolbar .searchbox{flex:1 1 220px}.library-toolbar select{max-width:100%}.library-toolbar>.pill{margin-left:auto}.library-pager{display:flex;gap:10px;align-items:center}.library-pager .btn{padding:5px 9px;font-size:12px}.unscored-thumb{display:block;max-width:100%;max-height:440px;object-fit:contain;margin:16px auto;border-radius:6px}.table-foot{align-items:center;gap:10px;flex-wrap:wrap}
+
+/* MetaSpot reference annotation viewer: independent of the slide review UI. */
+dialog.reference-dialog{width:min(1100px,calc(100vw - 32px));max-height:94vh}
+.reference-dialog .dialog-body{padding:16px 24px}
+.reference-dialog .ref-intro{margin:0 0 12px;line-height:1.5}
+.reference-dialog .ref-controls{display:flex;align-items:flex-end;flex-wrap:wrap;gap:12px 24px;margin-bottom:12px}
+.reference-dialog .ref-field{flex:1;min-width:200px;max-width:420px}
+.reference-dialog .ref-field label{margin:0 0 5px}
+.reference-dialog .ref-toggle{display:flex;align-items:center;gap:8px;margin:0;padding:10px 0;cursor:pointer}
+.reference-dialog .ref-toggle input{accent-color:#ff4e00;width:17px;height:17px}
+.reference-dialog .ref-legend{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center;margin-bottom:8px;font-size:12px;color:var(--ink)}
+.reference-dialog .ref-legend span{display:flex;align-items:center;gap:7px}
+.reference-dialog .ref-swatch{display:inline-block;flex:none;width:15px;height:15px;border:2px solid #ff4e00;background:#ff4e0066;border-radius:3px}
+.reference-dialog .ref-ring{display:inline-block;flex:none;width:15px;height:15px;border:3px solid #ff4e00;border-radius:50%;background:transparent}
+.reference-dialog .ref-summary,.reference-dialog .ref-footnote{font-size:12px;line-height:1.5;margin:8px 0}
+.reference-dialog .ref-empty{border:1px solid var(--line);border-radius:7px;padding:9px 12px;margin:10px 0;color:var(--ink)}
+.reference-dialog .ref-stage{min-height:96px;background:#f5f5f5;border:1px solid var(--line);border-radius:8px;overflow:hidden;display:flex;align-items:center;justify-content:center}
+.reference-dialog #ref-image{display:block;width:auto;height:auto;max-width:100%;max-height:55vh;object-fit:contain;image-rendering:auto}
+.reference-dialog #ref-status{padding:25px;color:#424b55;text-align:center;font-size:13px}
+.reference-dialog [hidden]{display:none!important}
+
+/* MetaSpot reference viewport zoom v1 */
+dialog.reference-dialog{width:min(1280px,calc(100vw - 32px));max-height:94vh}
+.reference-dialog .ref-zoom-toolbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin:8px 0}
+.reference-dialog .ref-zoom-buttons{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.reference-dialog .ref-zoom-buttons .btn{min-width:34px;min-height:32px;padding:6px 10px;font-size:12px;justify-content:center}
+.reference-dialog .ref-zoom-buttons .btn:disabled{opacity:.45;cursor:default}
+.reference-dialog #ref-zoom-label{min-width:70px;text-align:center;font-size:13px;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
+.reference-dialog .ref-res{font-size:11px;color:var(--muted)}
+.reference-dialog .ref-viewport{position:relative;display:block;width:100%;height:clamp(250px,52vh,650px);min-height:0;overflow:hidden;touch-action:none;cursor:grab;background:#f5f5f5;isolation:isolate}
+.reference-dialog .ref-viewport.ref-dragging{cursor:grabbing}
+.reference-dialog .ref-viewport:focus-visible{outline:2px solid #ff4e00;outline-offset:2px}
+.reference-dialog .ref-viewport #ref-image{position:absolute;display:block;max-width:none;max-height:none;object-fit:fill;pointer-events:none;user-select:none;-webkit-user-drag:none;margin:0;border:0;border-radius:0}
+.reference-dialog .ref-viewport #ref-status{position:absolute;right:10px;bottom:10px;max-width:calc(100% - 20px);padding:7px 10px;border-radius:5px;background:#fffffff0;color:#26333c;font-size:12px;line-height:1.4;box-shadow:0 1px 4px #0002;pointer-events:none;z-index:2}
+.reference-dialog .ref-gesture-hint{font-size:12px;color:var(--ink);margin:8px 0 4px;line-height:1.5}
+
+/* MetaSpot slide review quality v1: only the Slide Review page. */
+#viewer-panel #image-stage{will-change:transform}
+#viewer-panel .viewport.dragging .region-box{transition:none}
+#viewer-panel .slide-image{image-rendering:auto}
+.native-panel .native-body{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr)}
+.native-panel #review-detail-image{width:100%;max-width:560px;height:auto;object-fit:contain;image-rendering:auto}
+.native-panel #review-detail-resolution{color:var(--ink);font-weight:550;font-size:12px}
+@media(max-width:740px){.native-panel .native-body{grid-template-columns:1fr}}
+
+/* MetaSpot slide review sharpness v2: render at final zoom size. */
+#viewer-panel #image-stage{will-change:auto}
+#viewer-panel .viewport.dragging #image-stage{will-change:transform}
+#viewer-panel .image-wrap{max-width:none;max-height:none;flex:none}
+#viewer-panel .region-box span{font-size:11px;top:-23px;white-space:nowrap}
+.native-panel #review-detail-image{max-width:720px;cursor:zoom-in}
+.native-panel .native-detail-open{margin:6px 0 12px;white-space:normal}
+dialog.native-detail-dialog{width:min(1180px,calc(100vw - 32px));max-height:94vh}
+.native-detail-dialog .dialog-body{padding:14px 20px}
+.native-detail-dialog .detail-intro{font-size:13px;margin-bottom:8px;line-height:1.5}
+.native-detail-dialog .native-detail-tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.native-detail-dialog .native-detail-tools label{margin:0;font-size:12px}
+.native-detail-dialog #native-detail-mode{width:auto;max-width:100%;min-width:200px}
+.native-detail-dialog .native-detail-buttons{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.native-detail-dialog .native-detail-buttons .btn{padding:6px 10px;font-size:12px;justify-content:center;min-height:32px}
+.native-detail-dialog #native-detail-zoom{min-width:54px;text-align:center;font-weight:600;color:var(--ink)}
+.native-detail-dialog #native-detail-info{margin:7px 0;line-height:1.5}
+.native-detail-dialog #native-detail-stage{position:relative;overflow:auto;width:100%;height:clamp(260px,55vh,680px);border:1px solid var(--line);border-radius:8px;background:#f5f5f5;touch-action:none;cursor:grab;overscroll-behavior:contain}
+.native-detail-dialog #native-detail-stage.native-dragging{cursor:grabbing}
+.native-detail-dialog #native-detail-modal-image{display:block;max-width:none;max-height:none;margin:0 auto;pointer-events:none;user-select:none;-webkit-user-drag:none;image-rendering:auto}
+.native-detail-dialog #native-detail-modal-image[hidden]{display:none}
+.native-detail-dialog .helper{font-size:12px;margin:7px 0}
+
+/* MetaSpot inline review v3 */
+.metaspot-zoom-slider{width:108px;min-width:70px;max-width:100%;height:24px;accent-color:#279b89;cursor:pointer;vertical-align:middle}
+.metaspot-zoom-slider:disabled{opacity:.45;cursor:default}
+.viewer-actions{flex-wrap:wrap;justify-content:flex-end}
+#explorer-zoom-slider{width:90px}
+.reference-dialog .metaspot-zoom-slider{width:142px;accent-color:#f16b26}
+.native-panel .inline-native-body{display:block;padding:12px 15px 15px}
+.inline-native-tools{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin:0 0 10px}
+.inline-native-tools .btn{padding:6px 9px;min-height:32px;font-size:12px;justify-content:center}
+#inline-native-zoom{min-width:46px;text-align:center;font-weight:600;color:var(--ink);font-size:12px}
+.inline-native-stage{position:relative;overflow:hidden;height:clamp(300px,48vh,580px);width:100%;background:#f5f5f5;border:1px solid var(--line);border-radius:8px;touch-action:none;cursor:grab;overscroll-behavior:contain}
+.inline-native-stage.native-dragging{cursor:grabbing}
+.native-panel .inline-native-stage #review-detail-image{position:absolute;left:50%;top:50%;max-width:none;max-height:none;display:block;pointer-events:none;user-select:none;-webkit-user-drag:none;border-radius:0;image-rendering:auto;cursor:inherit}
+.native-panel .inline-native-stage #review-detail-image[hidden]{display:none}
+#inline-native-status{position:absolute;inset:0;display:grid;place-items:center;padding:16px;text-align:center;color:#465260;font-size:12px;pointer-events:none}
+#inline-native-status[hidden]{display:none}
+.inline-native-meta{padding-top:11px}
+.inline-native-meta p{margin:0 0 5px;line-height:1.5}
+.native-box-legend{display:inline-block;width:12px;height:12px;border:2px solid #147e72;border-radius:2px;vertical-align:-1px;margin-right:3px}

@@ -24,6 +24,7 @@ import numpy as np
 import pandas as pd
 from PIL import Image
 from review_engine import select_live, rank_windows
+from reference_view import reference_info, render_reference
 
 APP = Path(__file__).resolve().parent
 STRATEGIES = ['greedy','hybrid','random','exhaustive']
@@ -184,6 +185,67 @@ class Workspace:
             rows.append(dict(strategy=s,C=c,B=.05,recall=float(p.recall),total_components=int(p.total_components),detected_components=int(p.detected_components),ci95_low=float(p.ci95_low),ci95_high=float(p.ci95_high),false_windows_per_slide=float(r.false_windows_per_slide),runtime_s=None if t.empty else float(t.iloc[0].runtime_mean_s),runtime_sd_s=None if t.empty else float(t.iloc[0].runtime_std_s),speedup=None if t.empty else float(t.iloc[0].speedup)))
         return dict(primary=rows, sizes=records(self.sizes), summary=records(self.summary),paired=records(self.paired),runtime=records(self.runtime),runs=records(self.runs),patch_metrics=records(self.patch_metrics),figures=FIGURES,source='Frozen V2 internal held-out test (34 slides), saved experiment artifacts')
 
+    # Display provenance only. Timings are not part of frozen research metrics.
+    def recorded_analysis_time(self, result):
+        import csv
+        from warnings import warn
+        key = json.dumps([self.fingerprint, result['slide_id'], result['strategy'],
+                          result['C'], result['B']], separators=(',', ':'))
+        path = self.root / 'results' / 'app_analysis_timings.json'
+        current = result.get('live_seconds')
+        with self.lock:
+            try:
+                store = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
+                if not isinstance(store, dict):
+                    raise ValueError('Invalid timing registry')
+            except (OSError, ValueError) as exc:
+                warn(f'Cannot read app timing registry: {exc}')
+                store = None
+            prior = store.get(key) if store is not None else None
+            if prior and isinstance(prior, dict):
+                try:
+                    seconds = float(prior['seconds'])
+                    if math.isfinite(seconds) and seconds > 0:
+                        return seconds, str(prior['source'])
+                except (KeyError, TypeError, ValueError):
+                    pass
+            # These archived smoke tests used the frozen Greedy C=.5 B=.05.
+            # Require matching slide, candidate counts, queue length and area.
+            if result['strategy']=='greedy' and result['C']==.5 and result['B']==.05:
+                for name in ('v2_1_tumor_smoke.csv', 'v2_1_live_smoke.csv'):
+                    source = self.root / 'docs/experiments/v2/app_validation' / name
+                    if not source.is_file():
+                        continue
+                    try:
+                        with source.open(encoding='utf-8-sig', newline='') as f:
+                            for row in csv.DictReader(f):
+                                if (row['Slide']==result['slide_id'] and row['Source']=='live'
+                                    and row.get('Split',result['split'])==result['split']
+                                    and int(row['FineCandidates'])==result['fine_candidates']
+                                    and int(row['FineScored'])==result['fine_scored']
+                                    and int(row['ReviewWindows'])==len(result['regions'])
+                                    and math.isclose(float(row['ActualB']),result['actual_B'],rel_tol=0,abs_tol=1e-8)):
+                                    seconds=float(row['RuntimeSeconds'])
+                                    if math.isfinite(seconds) and seconds>0:
+                                        return seconds,'Archived live integration test'
+                    except (OSError, KeyError, ValueError) as exc:
+                        warn(f'Cannot read archived app timing: {exc}')
+            if current is not None and math.isfinite(current) and current>0:
+                if store is not None:
+                    store[key]={'seconds':float(current),'source':'First recorded live run for these settings'}
+                    tmp=path.with_name(path.name+'.'+uuid.uuid4().hex+'.tmp')
+                    try:
+                        path.parent.mkdir(parents=True,exist_ok=True)
+                        tmp.write_text(json.dumps(store,indent=2),encoding='utf-8')
+                        tmp.replace(path)
+                    except OSError as exc:
+                        warn(f'Cannot persist app timing: {exc}')
+                    finally:
+                        try: tmp.unlink(missing_ok=True)
+                        except OSError: pass
+                return float(current),'First recorded live run for these settings'
+        return None,None
+
     def queue_result(self, slide, strategy, c, b, queue, actual, total, scanned, source, elapsed=None, evaluation=None):
         w,h=self.dimensions(slide)
         rid=uuid.uuid4().hex
@@ -191,6 +253,7 @@ class Workspace:
         key=f'{self.fingerprint}:{slide}:{strategy}:{c}:{b}:{source}'
         if source=='live': key+=':'+rid
         out=dict(id=rid,analysis_key=key,slide_id=slide,split=self.slide_splits[slide],source=source,strategy=strategy,C=c,B=b,actual_B=float(actual),dimensions=[w,h],fine_candidates=int(total),fine_scored=int(scanned),regions=queue,live_seconds=elapsed,evaluation=evaluation,checkpoints=provenance,seed=42,exploration=.2 if strategy=='hybrid' else 0,experiment_fingerprint=self.fingerprint)
+        out['recorded_seconds'],out['recorded_time_source']=self.recorded_analysis_time(out)
         with self.lock:
             self.results[rid]=(out,{r['patch_id']:r for r in queue})
             self.results.move_to_end(rid)
@@ -298,6 +361,84 @@ class Workspace:
             if jid not in self.jobs: raise ValueError('Unknown or expired job')
             return dict(self.jobs[jid])
 
+    # MetaSpot slide review quality v1: cached overview and display-only detail.
+    @lru_cache(maxsize=12)
+    def review_thumbnail(self, slide):
+        if slide not in self.paths:
+            raise ValueError('Unknown slide')
+        with self.openslide.OpenSlide(str(self.paths[slide])) as wsi:
+            image = wsi.get_thumbnail((3200,3200)).convert('RGB')
+        buf = io.BytesIO()
+        image.save(buf, format='JPEG', quality=92, subsampling=0, optimize=True)
+        return buf.getvalue()
+
+    def review_patch(self, rid, pid):
+        # Keep the original analysis-ID and patch-ID access checks.
+        with self.lock:
+            if rid not in self.results:
+                raise ValueError('Analysis expired; reload saved results or run live again')
+            result, by_id = self.results[rid]
+            if pid not in by_id:
+                raise ValueError('Patch is outside this review queue')
+            r = by_id[pid]
+            slide = result['slide_id']
+        return self._review_detail(slide, int(r['x']), int(r['y']),
+                                   int(r['patch_size']), float(r['downsample']))
+
+    @lru_cache(maxsize=64)
+    def _review_detail(self, slide, x, y, size, downsample):
+        # Use the same level-0 origin and physical extent as the model patch.
+        # Select the finest available native level bounded by 2048 pixels.
+        if not 0 < size <= 1024 or not math.isfinite(downsample) or downsample < 1:
+            raise ValueError('Invalid review patch geometry')
+        with self.openslide.OpenSlide(str(self.paths[slide])) as wsi:
+            fine_level = min(range(wsi.level_count), key=lambda i: abs(wsi.level_downsamples[i]-downsample))
+            if not np.isclose(wsi.level_downsamples[fine_level], downsample):
+                raise RuntimeError('Native resolution mismatch')
+            span = size * downsample
+            level = next(i for i in range(fine_level+1)
+                         if round(span / wsi.level_downsamples[i]) <= 2048)
+            pixels = max(1, round(span / wsi.level_downsamples[level]))
+            region = wsi.read_region((x,y), level, (pixels,pixels))
+            image = Image.alpha_composite(Image.new('RGBA',region.size,'white'),region).convert('RGB')
+        return png(image)
+
+    # Display-only context; never counted in the ranked review budget.
+    def review_context(self, rid, pid):
+        with self.lock:
+            if rid not in self.results:
+                raise ValueError('Analysis expired; reload saved results or run live again')
+            result, by_id = self.results[rid]
+            if pid not in by_id:
+                raise ValueError('Patch is outside this review queue')
+            r = by_id[pid]
+            slide = result['slide_id']
+        return self._review_context(slide, int(r['x']), int(r['y']),
+                                    int(r['patch_size']), float(r['downsample']))
+
+    @lru_cache(maxsize=24)
+    def _review_context(self, slide, x, y, size, downsample):
+        from PIL import ImageDraw
+        if not 0 < size <= 1024 or not math.isfinite(downsample) or downsample < 1:
+            raise ValueError('Invalid review patch geometry')
+        span = max(1, round(size * downsample))
+        with self.openslide.OpenSlide(str(self.paths[slide])) as wsi:
+            w,h = map(int,wsi.dimensions)
+            if x < 0 or y < 0 or x+span > w+1 or y+span > h+1:
+                raise ValueError('Patch outside the WSI')
+            side = min(w, h, 2048, max(1024, 2*span))
+            if side <= span:
+                raise ValueError('Additional level-0 context is unavailable for this patch')
+            left = min(max(0, x+(span-side)//2), w-side)
+            top = min(max(0, y+(span-side)//2), h-side)
+            region = wsi.read_region((left,top), 0, (side,side))
+            image = Image.alpha_composite(Image.new('RGBA',region.size,'white'),region).convert('RGB')
+        draw = ImageDraw.Draw(image)
+        box = (x-left,y-top,min(side-1,x-left+span-1),min(side-1,y-top+span-1))
+        draw.rectangle(box,outline='white',width=6)
+        draw.rectangle(box,outline='#147e72',width=3)
+        return png(image)
+
     def patch(self,rid,pid):
         with self.lock:
             if rid not in self.results: raise ValueError('Analysis expired; reload saved results or run live again')
@@ -350,9 +491,9 @@ class Workspace:
 
 def make_handler(ws):
     class Handler(BaseHTTPRequestHandler):
-        def send_bytes(self,data,ctype,status=200):
+        def send_bytes(self,data,ctype,status=200,cache="no-store"):
             self.send_response(status); self.send_header('Content-Type',ctype); self.send_header('Content-Length',str(len(data)))
-            self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('X-Frame-Options','DENY')
+            self.send_header('Cache-Control',cache); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('X-Frame-Options','DENY')
             self.end_headers()
             try: self.wfile.write(data)
             except (BrokenPipeError,ConnectionResetError): pass
@@ -366,7 +507,14 @@ def make_handler(ws):
                 if p=='/api/saved': return self.json(ws.saved(*self.params(q)))
                 if p=='/api/job': return self.json(ws.job(q['id'][0]))
                 if p=='/api/thumbnail': return self.send_bytes(ws.thumbnail(q['slide'][0]),'image/png')
-                if p=='/api/reference': return self.send_bytes(ws.thumbnail(q['slide'][0],True),'image/png')
+                if p=='/api/review-thumbnail': return self.send_bytes(ws.review_thumbnail(q['slide'][0]),'image/jpeg',cache='private, max-age=1800')
+                if p=='/api/review-patch': return self.send_bytes(ws.review_patch(q['run'][0],q['patch'][0]),'image/png')
+                if p=='/api/review-context': return self.send_bytes(ws.review_context(q['run'][0],q['patch'][0]),'image/png')
+                if p=='/api/reference-info': return self.json(reference_info(ws,q['slide'][0]))
+                if p=='/api/reference':
+                    show=q.get('mask',['1'])[0]
+                    if show not in ('0','1'): raise ValueError('Invalid mask setting')
+                    return self.send_bytes(render_reference(ws,q['slide'][0],q.get('view',['whole'])[0],show=='1',q.get('bounds',[None])[0]),'image/png')
                 if p=='/api/patch': return self.send_bytes(ws.patch(q['run'][0],q['patch'][0]),'image/png')
                 if p=='/api/figure':
                     name=q['name'][0]
